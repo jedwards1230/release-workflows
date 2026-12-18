@@ -338,7 +338,7 @@ a gate. Callers opt out with `request_changes_on_blocking: false`.
 | `LENS_TRACING_KEY` | no | LiteLLM Lens upload-only tracing key — enables telemetry below. |
 | `TS_OAUTH_CLIENT_ID` | no | Tailscale federated-identity client ID (required for either half below) |
 | `TS_AUDIENCE` | no | Tailscale federated-identity audience (required for either half below) |
-| `LITELLM_CI_BASE_URL` | no | LiteLLM `/anthropic` pass-through URL on the tailnet, e.g. `https://<host>.<tailnet>.ts.net/anthropic` |
+| `LITELLM_CI_BASE_URL` | no | LiteLLM `/anthropic` pass-through URL on the tailnet, e.g. `https://<host>.<tailnet>.ts.net/anthropic`. `billing: api` strips the `/anthropic` suffix to reach the gateway root. |
 | `LENS_CI_OTLP_ENDPOINT` | no | Lens OTLP ingest base URL (no `/v1/...` suffix), e.g. `https://<host>.<tailnet>.ts.net/lens-ingest` |
 
 **LiteLLM gateway + Lens telemetry (optional, best-effort).** On by default
@@ -380,6 +380,46 @@ So a caller's own workflow (or a composite action) cannot join, and neither can
 a third-party repo calling this reusable. Callers reach the gateway only through
 a release-workflows reusable.
 
+**API billing (`billing: api`, opt-in).** The default, `subscription`, is
+everything above. With `api`, the probe step skips the pass-through and asks
+LiteLLM's `/key/info` (on the gateway root: `LITELLM_CI_BASE_URL` with its
+`/anthropic` suffix stripped, so no new secret) for the CI key's own `spend`
+and `max_budget`. Only when the key has a `max_budget` and spend is below it
+does the review take the unified route:
+
+- `ANTHROPIC_BASE_URL` is the gateway root, not `/anthropic`, so LiteLLM's
+  router serves the call from its `model_list` (`anthropic/*` wildcard plus the
+  `model_group_alias` bare `claude-*-5-5` names) and bills its own server-held
+  Anthropic key.
+- The LiteLLM key is the only credential. It is set as step-env
+  `ANTHROPIC_API_KEY`, which claude-code-action reads only when its
+  `anthropic_api_key` input is empty, and both credential inputs are emptied,
+  so no subscription token or Anthropic key is sent. It also rides
+  `x-litellm-api-key`, which LiteLLM checks first. The action's post-session
+  inline-comment classifier reads only the input, so it skips, as it does on
+  the subscription path.
+- `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_` are pinned to the
+  bare `claude-*-5-5` names LiteLLM aliases, so the haiku/sonnet/opus aliases
+  and Claude Code's background calls stay routable.
+
+Everything else goes direct to Anthropic on `CLAUDE_CODE_OAUTH_TOKEN` (or the
+`ANTHROPIC_API_KEY` fallback), skipping LiteLLM, exactly as when no gateway is
+configured: no gateway config, a failed tailnet join, no answer or a 5xx, a
+rejected key, a `/key/info` that is not a readable 200, a key with no
+`max_budget` (the API route is never uncapped), or spend at or over the
+budget. Each case leaves a `::notice::`, and the job summary records the route
+taken. The budget check runs once, before the review: a budget that runs out
+mid-review fails that run (a red `is_error` check), and the next run falls
+back. Telemetry is independent of billing. The check reads the **key's**
+`max_budget`, so put the CI budget on the key, not only on its team.
+
+**Spend tags.** On either gateway route `ANTHROPIC_CUSTOM_HEADERS` carries a
+second line (Claude Code takes newline-separated `Name: Value` lines),
+`x-litellm-tags: repo:<repo>,workflow:pr-review,billing:<subscription|api>`.
+LiteLLM v1.114 merges that comma-separated header into the request's tags
+(`proxy/litellm_pre_call_utils.py`), so spend splits per repo, workflow and
+billing route. The direct path sends no headers.
+
 Two things to know before opting a repo in:
 
 - **The model credential transits LiteLLM.** The caller's
@@ -415,7 +455,8 @@ the same change.
 | `extra_plugins` | `""` | Newline-separated `name@marketplace` entries. Recommended: the repo's language-quality plugin(s), e.g. `go-quality@jedwards1230-plugins` |
 | `extra_plugin_marketplaces` | `""` | Newline-separated marketplace git URLs |
 | `extra_allowed_tools` | `""` | Comma-separated extra tools appended to the default set. The `permission_mode` deny floor wins over these in every mode; an entry it fully or partly overrides (e.g. `Edit(src/*)`, `Bash(gh:*)`) draws a warning annotation |
-| `model` | `claude-haiku-5-5` | Model override |
+| `model` | `claude-haiku-5-5` | Model override. On `billing: api` it must be a name LiteLLM routes (a bare `claude-*-5-5` alias or `anthropic/...`). |
+| `billing` | `subscription` | `subscription` = today's behaviour. `api` = LiteLLM's unified route, billed to LiteLLM's server-held Anthropic API key and capped by the CI key's LiteLLM budget; falls back to `subscription` direct whenever that route is not available. See **API billing** below. |
 | `max_turns` | `50` | Max agent turns |
 | `permission_mode` | `""` | `""` = allowlist only (other tool calls silently denied). `auto` = Claude Code auto mode: non-allowlisted calls go to the safety classifier (extra model call, default Sonnet 5 — must be routable through LiteLLM) instead of being denied, so the agent can run read-only verification. A fixed deny list (Edit/Write, push/commit, `gh pr merge/close/review`, `gh api`, curl/wget/nc, WebFetch) applies in every mode; the one narrow grant on top is the generated `claude-request-changes` wrapper when `request_changes_on_blocking` is on (see **Blocking reviews**). `bypassPermissions` is rejected. |
 | `allowed_bots` | `github-actions` | Bot actors allowed to trigger review |
