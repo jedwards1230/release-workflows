@@ -390,9 +390,14 @@ jobs:
 
           # Permission mode: allowlist-only (empty) or auto. Anything else —
           # notably bypassPermissions — fails the job rather than reaching
-          # claude_args.
+          # claude_args. The empty case pins acceptEdits explicitly: since
+          # claude-code-action v1.0.273 a session defaults to auto mode unless
+          # allowed_bots, allowed_non_write_users or a custom base URL is set,
+          # so a caller passing `allowed_bots: ''` would otherwise get auto mode
+          # without asking for it. acceptEdits is the mode the action used
+          # before; the deny floor below still blocks Edit/Write.
           case "$PERMISSION_MODE" in
-            "") echo "permission_args=" >> "$GITHUB_OUTPUT" ;;
+            "") echo "permission_args=--permission-mode acceptEdits" >> "$GITHUB_OUTPUT" ;;
             auto) echo "permission_args=--permission-mode auto" >> "$GITHUB_OUTPUT" ;;
             *)
               echo "::error title=Invalid permission_mode::'$PERMISSION_MODE' is not supported — use '' (allowlist only) or 'auto'."
@@ -782,7 +787,7 @@ jobs:
         if: ${{ steps.llm.outputs.join == 'true' }}
         continue-on-error: true
         timeout-minutes: 3
-        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4.2.0
+        uses: tailscale/github-action@99a8333667fff04fdd6cffb46dfd409f8329a7bf # v4.3.0
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
@@ -906,7 +911,7 @@ jobs:
       - name: Run Claude PR review
         id: claude
         if: ${{ !(inputs.skip_docs_only && steps.docsonly.outputs.skip == 'true') }}
-        uses: anthropics/claude-code-action@f27be6b65a4652f08a2ba3cff79114829b588967 # v1.0.252
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         # Gateway + telemetry env. claude-code-action forwards only an allowlist
         # of env names to Claude (its action.yml re-declares them), so these are
         # exactly the allowlisted ones; the rest ride the `settings` input. Each
