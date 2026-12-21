@@ -542,16 +542,15 @@ Current stable: `@v1` (v1.x.x line). `@v0` is frozen.
   (`git log --first-parent`): one entry per PR whether it landed as a merge
   commit or a squash, and nothing from inside feature branches. Direct pushes
   to `main` are included. The job log prints commit, file and diff-byte counts,
-  then `Response model:` (the model the API reports, not the requested alias)
+  then `Response model:` (the model the API reports, not the requested ID)
   and token counts.
 - The notes prompt states the bump type and forbids claims the input doesn't
   support, including a Breaking Changes section without a visible break.
-- Model selection: Haiku for patch (fast/cheap), Sonnet for minor/major. Both
-  use undated model IDs (`claude-haiku-5-5`, `claude-sonnet-4-6`) to match the
-  PR-review default; Sonnet's is a **floating alias**, while Haiku 5.5's ID is
-  itself fixed (no dated snapshot/alias split). Trade-off:
-  model *capability* can shift over time, so re-running a release on a later date
-  may word the notes differently. Notes were never byte-reproducible anyway (the
-  diff/commits differ per run, no `temperature: 0`); a consumer that needs a
-  frozen toolchain should pin an immutable `@vX.Y.Z` of this workflow rather than
-  `@v1`.
+- Model selection: Haiku for patch (fast/cheap), Sonnet for minor/major, via
+  the IDs `claude-haiku-5-5` and `claude-sonnet-5-6` in the "Select model for
+  release notes" step. Both are **pinned** model IDs, not floating aliases (5.x
+  models have no dated snapshot/alias split), so a newly released model is never
+  picked up automatically: bump the ID in that step, then cut a release so `@v1`
+  moves. Notes are not byte-reproducible regardless (the diff/commits differ per
+  run, no `temperature: 0`); a consumer that needs a frozen toolchain, model
+  included, should pin an immutable `@vX.Y.Z` of this workflow rather than `@v1`.

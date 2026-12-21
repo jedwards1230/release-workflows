@@ -357,7 +357,7 @@ jobs:
         run: |
           case "$BUMP_TYPE" in
             minor|major)
-              echo "model=claude-sonnet-4-6" >> "$GITHUB_OUTPUT"
+              echo "model=claude-sonnet-5-6" >> "$GITHUB_OUTPUT"
               echo "Selected Sonnet for $BUMP_TYPE release (higher quality on cumulative notes)"
               ;;
             *)
@@ -474,8 +474,9 @@ jobs:
             exit 1
           fi
 
-          # Log what actually answered (the request only names an alias) and the
-          # spend, before any stop_reason exit. A 200 body is always JSON.
+          # Log what actually answered (as the API reports it, not the requested
+          # ID) and the spend, before any stop_reason exit. A 200 body is always
+          # JSON.
           # ai-workflow-ops' release-health audit parses "Response model:".
           echo "Response model: $(jq -r '.model // "?"' /tmp/response.json)"
           IN_TOK=$(jq -r '.usage.input_tokens // "?"' /tmp/response.json)
