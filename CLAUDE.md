@@ -332,13 +332,13 @@ a gate. Callers opt out with `request_changes_on_blocking: false`.
 
 | Secret | Required | Notes |
 |---|---|---|
-| `CLAUDE_CODE_OAUTH_TOKEN` | one of the two | **Preferred.** Claude subscription OAuth token (`claude setup-token`, Pro/Max/Team plan) — reviews bill to the subscription instead of the metered API. ~1-year lifetime, **no auto-refresh**: a 401-failed review usually means it expired (regenerate + update the secret). |
-| `ANTHROPIC_API_KEY` | one of the two | Fallback, used only when the OAuth token is absent (metered pay-per-token billing). |
-| `LITELLM_CI_KEY` | no | LiteLLM virtual key — enables the gateway route below. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | one of the two | Claude subscription OAuth token (`claude setup-token`, Pro/Max/Team plan). **The fallback** when the LiteLLM API-credit route is configured but unavailable, and the primary credential for callers without the gateway; preferred over `ANTHROPIC_API_KEY` whenever the subscription is used. Never sent on the API-credit route. ~1-year lifetime, **no auto-refresh**: a 401-failed review usually means it expired (regenerate + update the secret). |
+| `ANTHROPIC_API_KEY` | one of the two | Used only off the API-credit route and only when the OAuth token is absent (metered pay-per-token billing). |
+| `LITELLM_CI_KEY` | no | LiteLLM virtual key — enables the gateway routes below. Its LiteLLM budget caps the API-credit route. |
 | `LENS_TRACING_KEY` | no | LiteLLM Lens upload-only tracing key — enables telemetry below. |
 | `TS_OAUTH_CLIENT_ID` | no | Tailscale federated-identity client ID (required for either half below) |
 | `TS_AUDIENCE` | no | Tailscale federated-identity audience (required for either half below) |
-| `LITELLM_CI_BASE_URL` | no | LiteLLM `/anthropic` pass-through URL on the tailnet, e.g. `https://<host>.<tailnet>.ts.net/anthropic` |
+| `LITELLM_CI_BASE_URL` | no | LiteLLM `/anthropic` pass-through URL on the tailnet, e.g. `https://<host>.<tailnet>.ts.net/anthropic`. Must end in `/anthropic`: the API-credit route is derived from it (`…/anthropic-api`, same host), so no extra secret is needed |
 | `LENS_CI_OTLP_ENDPOINT` | no | Lens OTLP ingest base URL (no `/v1/...` suffix), e.g. `https://<host>.<tailnet>.ts.net/lens-ingest` |
 
 **LiteLLM gateway + Lens telemetry (optional, best-effort).** On by default
@@ -349,10 +349,31 @@ Tailscale credential), probes each endpoint with a 10s timeout (the gateway prob
 also presents the LiteLLM key), and:
 
 - **Gateway** (`LITELLM_CI_BASE_URL` + `LITELLM_CI_KEY`): routes the review's
-  model calls through the LiteLLM `/anthropic` pass-through
-  (`ANTHROPIC_BASE_URL`). The caller's own Anthropic credential passes through
-  untouched; the LiteLLM key goes only in an `x-litellm-api-key: Bearer …`
-  header (`ANTHROPIC_CUSTOM_HEADERS`).
+  model calls (`ANTHROPIC_BASE_URL`) through LiteLLM, taking the first route
+  whose probe passes:
+  1. **API credit** — LiteLLM `/anthropic-api` (derived from
+     `LITELLM_CI_BASE_URL` by swapping the `/anthropic` suffix). LiteLLM
+     authenticates the `x-litellm-api-key: Bearer …` header
+     (`ANTHROPIC_CUSTOM_HEADERS`) and sends its own server-held Anthropic key
+     upstream, so the review bills the homelab's Anthropic Console credit,
+     capped by the key's LiteLLM budget. `claude_code_oauth_token` is left
+     empty, so the subscription token is never sent to the gateway; the
+     LiteLLM key stands in as the placeholder `anthropic_api_key` Claude Code
+     needs to start, and LiteLLM replaces it upstream. The probe must answer
+     2xx: a 404 (route not deployed), a key or budget rejection, or no answer
+     moves on.
+  2. **Pass-through on the subscription** — LiteLLM `/anthropic`. The
+     caller's own Anthropic credential passes through untouched; the LiteLLM
+     key goes only in the `x-litellm-api-key` header. Kept as the middle rung
+     so a subscription-billed review is still logged in LiteLLM while the
+     API-credit route is down or not yet deployed.
+  3. **Direct Anthropic** on the subscription credential (OAuth preferred,
+     `ANTHROPIC_API_KEY` fallback), as for a caller with no gateway.
+
+  A key over its LiteLLM budget is rejected on both gateway routes, so it
+  lands on rung 3. A budget that runs out *mid-review* is not caught by the
+  start-of-run probe: that review fails (red `is_error` check) and the next
+  one falls back.
 - **Telemetry** (`LENS_CI_OTLP_ENDPOINT` + `LENS_TRACING_KEY`): Claude Code
   exports OTel **traces + logs with full content** (prompts, assistant
   responses, tool input/output) over OTLP `http/protobuf` to
@@ -363,11 +384,12 @@ also presents the LiteLLM key), and:
 
 The two halves gate independently. A failed tailnet join, an endpoint that
 doesn't answer at the start of the run (no response or 5xx), or LiteLLM
-rejecting the key falls back to direct Anthropic / no telemetry with a
-`::notice::`, and the review still runs. If nothing routes, the runner leaves
+rejecting the key falls back down the gateway ladder above / no telemetry
+with a `::notice::`, and the review still runs. If nothing routes, the runner leaves
 the tailnet before the review. A gateway that fails *mid-review* still fails
 the run, and that surfaces as the usual red `is_error` check. The job summary
-records which route each review took. claude-code-action forwards only an
+records which route each review took: `LiteLLM (API credit)`, `LiteLLM
+pass-through (subscription)`, or `direct Anthropic (subscription)` / `(API key)`. claude-code-action forwards only an
 allowlist of env names to Claude, so the allowlisted ones (base URL, headers,
 the common `OTEL_*`) are set as step env and the rest (traces exporter, content
 flags, enhanced-telemetry beta) go through the action's `settings` input; no
@@ -382,9 +404,11 @@ a release-workflows reusable.
 
 Two things to know before opting a repo in:
 
-- **The model credential transits LiteLLM.** The caller's
-  `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` is forwarded through the
-  pass-through. LiteLLM's logging must not record forwarded auth headers.
+- **The model credential transits LiteLLM on the pass-through rung.** The
+  caller's `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` is forwarded through
+  `/anthropic` when the API-credit route is unavailable. LiteLLM's logging
+  must not record forwarded auth headers. On the API-credit route only the
+  LiteLLM key leaves the runner.
 - **All six values are secrets, so they stay out of public logs.** The
   Tailscale client ID and audience and the two endpoint URLs are configuration,
   not credentials, but they are secrets rather than repo variables: `vars.*`
@@ -441,9 +465,9 @@ jobs:
   review:
     uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review.yml@v1
     secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} # preferred (subscription)
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # fallback (metered API)
-      # optional: LiteLLM gateway + Lens telemetry
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} # subscription (fallback when the API-credit route is down)
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # metered API (only without an OAuth token)
+      # optional: LiteLLM gateway (API-credit route) + Lens telemetry
       LITELLM_CI_KEY: ${{ secrets.LITELLM_CI_KEY }}
       LENS_TRACING_KEY: ${{ secrets.LENS_TRACING_KEY }}
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}

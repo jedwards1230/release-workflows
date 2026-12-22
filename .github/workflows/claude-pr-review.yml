@@ -33,8 +33,8 @@
 #     review:
 #       uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review.yml@v1
 #       secrets:
-#         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} # preferred (subscription)
-#         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}             # fallback (metered API)
+#         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} # subscription (used when the API-credit route is down)
+#         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}             # metered API (only without an OAuth token)
 #         # optional: LiteLLM gateway + Lens telemetry (see below)
 #         LITELLM_CI_KEY: ${{ secrets.LITELLM_CI_KEY }}
 #         LENS_TRACING_KEY: ${{ secrets.LENS_TRACING_KEY }}
@@ -79,8 +79,12 @@
 #
 # Optional LiteLLM gateway + Lens telemetry: with the six optional secrets above
 # passed, the review joins the tailnet, routes model calls through LiteLLM and
-# exports OTel traces + logs to Lens. Best-effort: anything missing or
-# unreachable falls back to direct Anthropic, no telemetry. The tailnet client
+# exports OTel traces + logs to Lens. Model calls take the first route that
+# answers: LiteLLM `/anthropic-api` (LiteLLM's server-held Anthropic key, billed
+# to the homelab's API credit; the subscription token is not sent), then the
+# LiteLLM `/anthropic` pass-through on the caller's subscription credential,
+# then direct Anthropic on that credential. Best-effort: anything missing or
+# unreachable falls back down that ladder, no telemetry. The tailnet client
 # ID, audience and endpoint URLs are secrets rather than repo variables because
 # variables print unmasked in run logs, and a public caller's logs are public.
 name: PR Review
@@ -227,25 +231,33 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         description: >-
           Claude subscription OAuth token (generated with `claude setup-token`;
-          Pro/Max/Team plan). PREFERRED when set — the review bills to the
-          Claude subscription instead of the metered pay-per-token API.
+          Pro/Max/Team plan). The FALLBACK when the LiteLLM API-credit route
+          (see LITELLM_CI_KEY) is configured but unavailable, and the primary
+          credential for callers without the gateway. Preferred over
+          ANTHROPIC_API_KEY whenever the subscription is used. Never sent on
+          the API-credit route.
           ~1-year lifetime with NO auto-refresh: a 401 review failure usually
           means it expired — regenerate and update the secret.
         required: false
       ANTHROPIC_API_KEY:
         description: >-
-          Anthropic API key for the review run. Fallback, used only when
-          CLAUDE_CODE_OAUTH_TOKEN is absent. At least one of the two secrets
-          must be provided (checked at runtime).
+          Anthropic API key for the review run. Used only off the LiteLLM
+          API-credit route and only when CLAUDE_CODE_OAUTH_TOKEN is absent. At
+          least one of the two secrets must be provided (checked at runtime),
+          since the API-credit route can always fall back to them.
         required: false
       LITELLM_CI_KEY:
         description: >-
           Optional LiteLLM virtual key. With the TS_OAUTH_CLIENT_ID,
           TS_AUDIENCE and LITELLM_CI_BASE_URL secrets also passed, the
-          review's model calls route through the LiteLLM `/anthropic`
-          pass-through over the tailnet. Sent ONLY as the `x-litellm-api-key`
-          header — the Anthropic credential above still passes through
-          untouched. Absent → direct to Anthropic.
+          review's model calls route over the tailnet to LiteLLM's
+          `/anthropic-api` route (LiteLLM's server-held Anthropic key, billed
+          to the API credit and capped by this key's budget), or, if that
+          route is unavailable, its `/anthropic` pass-through on the caller's
+          subscription credential. Sent as the `x-litellm-api-key` header, and
+          on the API-credit route also as the placeholder Anthropic API key
+          Claude Code needs (LiteLLM replaces it upstream). Absent → direct to
+          Anthropic.
         required: false
       LENS_TRACING_KEY:
         description: >-
@@ -272,7 +284,9 @@ on:
       LITELLM_CI_BASE_URL:
         description: >-
           Optional LiteLLM `/anthropic` pass-through URL on the tailnet, used
-          with LITELLM_CI_KEY. Absent → direct to Anthropic.
+          with LITELLM_CI_KEY. Must end in `/anthropic`: the API-credit route
+          is derived from it by swapping that suffix for `/anthropic-api`
+          (same host). Absent → direct to Anthropic.
         required: false
       LENS_CI_OTLP_ENDPOINT:
         description: >-
@@ -797,10 +811,14 @@ jobs:
           log-mode: quiet
 
       # Probe each endpoint with a short timeout and only route to what
-      # answers: no answer or a 5xx falls back. The gateway probe also sends
-      # the LiteLLM key, so a LiteLLM auth rejection (bad/expired/over-budget
-      # key) falls back too instead of failing every model call. Lens answers
-      # an unauthenticated GET with a 4xx, which counts as reachable.
+      # answers. The gateway probes send the LiteLLM key, so a LiteLLM auth
+      # rejection (bad/expired/over-budget key) falls back too instead of
+      # failing every model call. The API-credit route must answer 2xx (it
+      # holds a real upstream key, and a 404 means it isn't deployed yet); the
+      # pass-through counts as up on anything but no answer, a 5xx or a key
+      # rejection, since this probe carries no Anthropic credential for it.
+      # Lens answers an unauthenticated GET with a 4xx, which counts as
+      # reachable.
       - name: Probe LiteLLM gateway / Lens endpoints
         id: route
         if: ${{ steps.llm.outputs.join == 'true' }}
@@ -839,8 +857,10 @@ jobs:
           # the pass-through's "No Anthropic credential is configured…" reply
           # to a valid key with no upstream credential, which is exactly what
           # this probe sends — mean the gateway accepted the key.
+          # LiteLLM answers budget_exceeded with HTTP 400, so 400 is in the
+          # status list too; the type/message match keeps other 400s out.
           key_rejected() {
-            case "$1" in 401|403|429) ;; *) return 1 ;; esac
+            case "$1" in 400|401|403|429) ;; *) return 1 ;; esac
             REJECT_TYPE=$(jq -r '.error.type // empty' "$BODY" 2>/dev/null)
             local msg
             msg=$(jq -r '.error.message // empty' "$BODY" 2>/dev/null)
@@ -851,17 +871,61 @@ jobs:
             return 1
           }
 
+          # Gateway route ladder (first that answers wins; `route` output):
+          #   api          LiteLLM `/anthropic-api`: LiteLLM authenticates the
+          #                virtual key and sends its own server-held Anthropic
+          #                key upstream, so the review bills the API credit.
+          #   passthrough  LiteLLM `/anthropic` (LITELLM_CI_BASE_URL): the
+          #                caller's subscription credential passes through.
+          #   (unset)      direct to Anthropic on the subscription credential.
           if [ "$HAS_GATEWAY" = "true" ]; then
-            # Header via stdin (-H @-) so the key never lands on the curl argv.
-            CODE=$(printf 'x-litellm-api-key: Bearer %s\n' "$LITELLM_CI_KEY" | probe "${BASE_URL%/}/v1/models" -H @-)
-            CODE=${CODE:-000}
-            if [ "$CODE" = "000" ] || [ "$CODE" -ge 500 ]; then
-              echo "::notice title=LiteLLM gateway unreachable::LITELLM_CI_BASE_URL did not answer (HTTP $CODE) — reviewing direct to Anthropic."
-            elif key_rejected "$CODE"; then
-              echo "::notice title=LiteLLM key rejected::LiteLLM refused LITELLM_CI_KEY (HTTP $CODE, $REJECT_TYPE) — reviewing direct to Anthropic."
+            # The API-credit route lives beside the pass-through on the same
+            # host, so derive it from LITELLM_CI_BASE_URL instead of adding a
+            # secret: …/anthropic → …/anthropic-api. Mask the derived URL too
+            # (the hostname is already masked above); never print it.
+            GW_BASE=${BASE_URL%/}
+            API_URL=""
+            case "$GW_BASE" in
+              */anthropic) API_URL="${GW_BASE%/anthropic}/anthropic-api" ;;
+            esac
+            if [ -n "$API_URL" ]; then
+              echo "::add-mask::${API_URL}"
+              # Header via stdin (-H @-) so the key never lands on the curl argv.
+              CODE=$(printf 'x-litellm-api-key: Bearer %s\n' "$LITELLM_CI_KEY" | probe "${API_URL}/v1/models" -H @-)
+              CODE=${CODE:-000}
+              # This route injects a real upstream key, so a healthy route
+              # answers 2xx. Anything else — no answer, a 404 before the route
+              # is deployed, a key/budget rejection, an upstream 401 — means
+              # it can't bill the API credit right now.
+              case "$CODE" in
+                2??)
+                  echo "route=api" >> "$GITHUB_OUTPUT"
+                  echo "api_base_url=${API_URL}" >> "$GITHUB_OUTPUT"
+                  ROUTED=true
+                  ;;
+                *)
+                  if key_rejected "$CODE"; then
+                    echo "::notice title=LiteLLM API-credit route unavailable::LiteLLM refused LITELLM_CI_KEY on the server-key route (HTTP $CODE, $REJECT_TYPE) — billing the subscription instead."
+                  else
+                    echo "::notice title=LiteLLM API-credit route unavailable::Server-key route did not answer OK (HTTP $CODE) — billing the subscription instead."
+                  fi
+                  ;;
+              esac
             else
-              echo "gateway=true" >> "$GITHUB_OUTPUT"
-              ROUTED=true
+              echo "::notice title=LiteLLM API-credit route unavailable::LITELLM_CI_BASE_URL does not end in /anthropic, so the server-key route can't be derived — billing the subscription instead."
+            fi
+
+            if [ "$ROUTED" != "true" ]; then
+              CODE=$(printf 'x-litellm-api-key: Bearer %s\n' "$LITELLM_CI_KEY" | probe "${GW_BASE}/v1/models" -H @-)
+              CODE=${CODE:-000}
+              if [ "$CODE" = "000" ] || [ "$CODE" -ge 500 ]; then
+                echo "::notice title=LiteLLM gateway unreachable::LITELLM_CI_BASE_URL did not answer (HTTP $CODE) — reviewing direct to Anthropic."
+              elif key_rejected "$CODE"; then
+                echo "::notice title=LiteLLM key rejected::LiteLLM refused LITELLM_CI_KEY (HTTP $CODE, $REJECT_TYPE) — reviewing direct to Anthropic."
+              else
+                echo "route=passthrough" >> "$GITHUB_OUTPUT"
+                ROUTED=true
+              fi
             fi
           fi
 
@@ -919,8 +983,18 @@ jobs:
         # the action passes today, which Claude Code treats as unset. Secrets
         # stay in `secrets.*` expressions so the runner masks them.
         env:
-          ANTHROPIC_BASE_URL: ${{ steps.route.outputs.gateway == 'true' && secrets.LITELLM_CI_BASE_URL || '' }}
-          ANTHROPIC_CUSTOM_HEADERS: "${{ steps.route.outputs.gateway == 'true' && format('x-litellm-api-key: Bearer {0}', secrets.LITELLM_CI_KEY) || '' }}"
+          #
+          # route=api       → base URL is the derived `/anthropic-api` route
+          #                   (masked step output); LiteLLM sends its own key.
+          # route=passthrough → base URL is LITELLM_CI_BASE_URL (`/anthropic`).
+          ANTHROPIC_BASE_URL: ${{ steps.route.outputs.route == 'api' && steps.route.outputs.api_base_url || (steps.route.outputs.route == 'passthrough' && secrets.LITELLM_CI_BASE_URL || '') }}
+          ANTHROPIC_CUSTOM_HEADERS: "${{ steps.route.outputs.route != '' && format('x-litellm-api-key: Bearer {0}', secrets.LITELLM_CI_KEY) || '' }}"
+          # claude-code-action reads `inputs.X || env.X` for both credentials.
+          # Pin the env side empty so only the inputs below decide what Claude
+          # Code gets — nothing inherited can put the subscription token on the
+          # API-credit route.
+          CLAUDE_CODE_OAUTH_TOKEN: ""
+          ANTHROPIC_API_KEY: ""
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.route.outputs.telemetry == 'true' && '1' || '' }}
           OTEL_METRICS_EXPORTER: ${{ steps.route.outputs.telemetry == 'true' && 'none' || '' }}
           OTEL_LOGS_EXPORTER: ${{ steps.route.outputs.telemetry == 'true' && 'otlp' || '' }}
@@ -940,12 +1014,18 @@ jobs:
           # left with the progress-comment placeholder. The route step's JSON
           # (telemetry on) carries the same key.
           settings: ${{ steps.route.outputs.settings || '{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"} }' }}
-          # Prefer the subscription OAuth token; fall back to the metered API
-          # key only when no OAuth token was passed. Exactly one is ever set —
-          # claude-code-action does not arbitrate between the two, so the
-          # empty-string ternary keeps the losing credential truly absent.
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          anthropic_api_key: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
+          # Exactly one credential is ever set — claude-code-action does not
+          # arbitrate between the two, so the empty-string ternaries keep the
+          # losing credential truly absent.
+          # - route=api: the LiteLLM CI key stands in as the "API key" Claude
+          #   Code needs to start. LiteLLM authenticates the x-litellm-api-key
+          #   header and replaces the upstream credential with its server key,
+          #   so this value never reaches Anthropic. The OAuth token is NOT
+          #   passed, so the subscription credential never goes to the gateway.
+          # - otherwise: prefer the subscription OAuth token; fall back to the
+          #   metered ANTHROPIC_API_KEY only when no OAuth token was passed.
+          claude_code_oauth_token: ${{ steps.route.outputs.route != 'api' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          anthropic_api_key: ${{ steps.route.outputs.route == 'api' && secrets.LITELLM_CI_KEY || (secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '') }}
           track_progress: true
           # Allow CI auto-format/auto-fix bot pushes to be reviewed rather than
           # hard-failing the run when `synchronize` fires as the github-actions
@@ -1543,7 +1623,7 @@ jobs:
             echo "**PR:** #${{ github.event.pull_request.number }} — ${PR_TITLE}"
             echo "**Plugins:** review-team@jedwards1230-plugins${{ inputs.extra_plugins && ' (+ extras)' || '' }}"
             echo "**Session:** \`${{ steps.claude.outputs.session_id }}\`"
-            echo "**Model route:** ${{ steps.route.outputs.gateway == 'true' && 'LiteLLM gateway' || 'direct Anthropic' }} · **Telemetry:** ${{ steps.route.outputs.telemetry == 'true' && 'Lens (traces + logs)' || 'off' }}"
+            echo "**Model route:** ${{ steps.route.outputs.route == 'api' && 'LiteLLM (API credit)' || (steps.route.outputs.route == 'passthrough' && 'LiteLLM pass-through (subscription)' || (secrets.CLAUDE_CODE_OAUTH_TOKEN != '' && 'direct Anthropic (subscription)' || 'direct Anthropic (API key)')) }} · **Telemetry:** ${{ steps.route.outputs.telemetry == 'true' && 'Lens (traces + logs)' || 'off' }}"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$EXEC_FILE" ]; then
@@ -1603,7 +1683,7 @@ jobs:
               echo "### ❌ Claude review did not complete"
               echo ""
               echo "The agent run returned \`is_error: true\` (api_error_status: \`$STATUS\`, subtype: \`$SUBTYPE\`) — no real review was performed."
-              echo "Common causes: **401** expired \`CLAUDE_CODE_OAUTH_TOKEN\` (no auto-refresh — regenerate with \`claude setup-token\`) or bad/rotated \`ANTHROPIC_API_KEY\`, **429** rate limit, **529** Anthropic overload. Failing the check so this isn't mistaken for a clean pass."
+              echo "Common causes: **401** expired \`CLAUDE_CODE_OAUTH_TOKEN\` (no auto-refresh — regenerate with \`claude setup-token\`) or bad/rotated \`ANTHROPIC_API_KEY\`, **429** rate limit, **529** Anthropic overload; on the LiteLLM API-credit route, a **400/401/429** can also be the CI key's budget running out mid-review. Failing the check so this isn't mistaken for a clean pass."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::error title=Claude review failed::Agent returned is_error=true (api_error_status=$STATUS, subtype=$SUBTYPE) — no review performed."
             exit 1
