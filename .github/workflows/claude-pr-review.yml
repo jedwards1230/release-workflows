@@ -891,7 +891,9 @@ jobs:
             if [ -n "$API_URL" ]; then
               echo "::add-mask::${API_URL}"
               # Header via stdin (-H @-) so the key never lands on the curl argv.
-              CODE=$(printf 'x-litellm-api-key: Bearer %s\n' "$LITELLM_CI_KEY" | probe "${API_URL}/v1/models" -H @-)
+              # Anthropic's /v1/models answers 400 without anthropic-version,
+              # which would always fail this probe, so send it.
+              CODE=$(printf 'x-litellm-api-key: Bearer %s\n' "$LITELLM_CI_KEY" | probe "${API_URL}/v1/models" -H 'anthropic-version: 2023-06-01' -H @-)
               CODE=${CODE:-000}
               # This route injects a real upstream key, so a healthy route
               # answers 2xx. Anything else — no answer, a 404 before the route
