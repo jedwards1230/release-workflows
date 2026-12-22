@@ -102,7 +102,7 @@ jobs:
 
 ### Claude PR Review (`claude-pr-review.yml`)
 
-Reusable AI pull-request review built on `anthropics/claude-code-action`. Every input is optional. The full input, secret, and behavior reference is in [CLAUDE.md](CLAUDE.md#claude-pr-reviewyml--claude-pr-review); the inputs below control what a review does when it finds a **blocking** issue (a correctness bug, a security or data-integrity flaw, a broken build/interface, or clearly wrong behavior; never nits or style).
+Reusable AI pull-request review built on `anthropics/claude-code-action`. Every input is optional. The full input, secret, and behavior reference is in [AGENTS.md](AGENTS.md#claude-pr-reviewyml--claude-pr-review); the inputs below control what a review does when it finds a **blocking** issue (a correctness bug, a security or data-integrity flaw, a broken build/interface, or clearly wrong behavior; never nits or style).
 
 | Input | Description | Default |
 |-------|-------------|---------|
@@ -111,7 +111,7 @@ Reusable AI pull-request review built on `anthropics/claude-code-action`. Every 
 
 Without drafting, every push re-reviews (more runs) and a request for changes clears itself on the next review that finds no blocking issue. With `draft_on_blocking: true`, the clearing review only runs once the author marks the PR ready for review. A docs-only skip or an errored review leaves an existing request in place until the next completed review. Callers that set `draft_on_blocking: true` explicitly keep drafting. Where the base branch requires no approving reviews (`required_approving_review_count: 0`, as on this repo's own ruleset), a `CHANGES_REQUESTED` review is expected to be advisory rather than merge-blocking; verify on rollout.
 
-**Billing.** With the optional LiteLLM gateway secrets passed, a review bills the homelab's Anthropic API credit through LiteLLM's `/anthropic-api` route (LiteLLM's server-held key, capped by the `LITELLM_CI_KEY` budget). If that route is down, not deployed, or the key is over budget, the review falls back to the caller's subscription credential (`CLAUDE_CODE_OAUTH_TOKEN`), through the LiteLLM `/anthropic` pass-through or direct to Anthropic. The job summary's **Model route** line says which. Details in [CLAUDE.md](CLAUDE.md#claude-pr-reviewyml--claude-pr-review).
+**Billing.** With the optional LiteLLM gateway secrets passed, a review bills the homelab's Anthropic API credit through LiteLLM's `/anthropic-api` route (LiteLLM's server-held key, capped by the `LITELLM_CI_KEY` budget). If that route is down, not deployed, or the key is over budget, the review falls back to the caller's subscription credential (`CLAUDE_CODE_OAUTH_TOKEN`), through the LiteLLM `/anthropic` pass-through or direct to Anthropic. The job summary's **Model route** line says which. Details in [AGENTS.md](AGENTS.md#claude-pr-reviewyml--claude-pr-review).
 
 ## Version Pinning
 
