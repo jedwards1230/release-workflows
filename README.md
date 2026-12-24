@@ -102,6 +102,8 @@ jobs:
 
 ### Claude PR Review (`claude-pr-review.yml`)
 
+For a visible UI change, the reviewer checks the PR description for screenshots, a recording or a capture limitation with reproduction steps. If both evidence and fallback are missing, it reminds the author in the summary only. This does not block merging or verify the contents of attachments.
+
 Reusable AI pull-request review built on `anthropics/claude-code-action`. Every input is optional. The full input, secret, and behavior reference is in [AGENTS.md](AGENTS.md#claude-pr-reviewyml--claude-pr-review); the inputs below control what a review does when it finds a **blocking** issue (a correctness bug, a security or data-integrity flaw, a broken build/interface, or clearly wrong behavior; never nits or style).
 
 | Input | Description | Default |
