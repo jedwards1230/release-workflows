@@ -350,7 +350,7 @@ jobs:
           [ -z "$NAMES" ] && NAMES=$(gh pr diff "$PR_NUMBER" --name-only 2>/dev/null || true)
           # Skip only when every changed file ends in .md (case-insensitive)
           # and there's at least one changed file to check.
-          if [ -n "$NAMES" ] && ! printf '%s\n' "$NAMES" | grep -qvi '\.md$'; then
+          if [ -n "$NAMES" ] && ! grep -qvi '\.md$' <<<"$NAMES"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "### PR Review: skipped (docs-only diff)" >> "$GITHUB_STEP_SUMMARY"
             echo "Every changed file is markdown — review not run." >> "$GITHUB_STEP_SUMMARY"
@@ -373,7 +373,7 @@ jobs:
           # and lands in a command line, so restrict it to package-name shape.
           PKGS=""
           for pkg in $SYSTEM_PACKAGES; do
-            if ! printf '%s' "$pkg" | grep -Eq '^[a-z0-9][a-z0-9._+-]*$'; then
+            if ! grep -Eq '^[a-z0-9][a-z0-9._+-]*$' <<<"$pkg"; then
               echo "::error title=Invalid system_packages entry::'$pkg' is not a valid apt package name."
               exit 1
             fi

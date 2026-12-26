@@ -58,7 +58,7 @@ Full-featured release workflow: computes the next version (semver bump or explic
 ```yaml
 jobs:
   prepare:
-    uses: jedwards1230/release-workflows/.github/workflows/ai-release.yml@v0
+    uses: jedwards1230/release-workflows/.github/workflows/ai-release.yml@v1
     with:
       service_name: my-service
       service_description: "a thing that does X"
@@ -91,7 +91,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: jedwards1230/release-workflows/.github/workflows/ai-release.yml@v0
+    uses: jedwards1230/release-workflows/.github/workflows/ai-release.yml@v1
     with:
       service_name: my-tool
       bump_type: ${{ inputs.bump_type }}
@@ -119,8 +119,8 @@ Without drafting, every push re-reviews (more runs) and a request for changes cl
 
 You can pin to specific versions of these workflows:
 
-- **Latest stable**: `@v0` (recommended for production)
-- **Specific version**: `@v0.0.1` (for maximum stability)
+- **Latest stable**: `@v1` (recommended for production)
+- **Specific version**: `@v1.14.2`, or its commit SHA with a `# v1.14.2` comment (for maximum stability)
 - **Latest changes**: `@main` (for development/testing)
 
 ## Tagging Strategy
