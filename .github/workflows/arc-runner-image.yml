@@ -1,0 +1,214 @@
+# Builds images/arc-runner, the job image for self-hosted ARC runners, and
+# publishes it to ghcr.io/jedwards1230/arc-runner.
+#
+#   pull requests   build and smoke-test on both arches, nothing is pushed
+#   main            build, push by digest, smoke-test the pushed digests, then tag
+#
+# The only tag is <runner version>-r<run_number>, e.g. 2.338.0-r12: immutable and
+# orderable, so a tracker can pin it. The runner version is read from the
+# Dockerfile's FROM line, which Dependabot bumps.
+#
+# Independent of release.yml: it creates no git tags and never moves v1.
+name: ARC Runner Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "images/arc-runner/**"
+      - ".github/workflows/arc-runner-image.yml"
+  pull_request:
+    paths:
+      - "images/arc-runner/**"
+      - ".github/workflows/arc-runner-image.yml"
+  workflow_dispatch: # from main: rebuild with current Ubuntu packages
+
+permissions: {}
+
+concurrency:
+  group: arc-runner-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/jedwards1230/arc-runner
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    if: github.ref != 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/arc-runner
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: arc-runner:test
+
+      - name: Smoke test
+        run: images/arc-runner/smoke-test.sh arc-runner:test
+
+      - name: Summary
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          size="$(docker image inspect arc-runner:test --format '{{.Size}}' | numfmt --to=si)"
+          echo "### arc-runner ${ARCH}: built and smoke-tested, not pushed (${size}B)" >> "$GITHUB_STEP_SUMMARY"
+
+  # Main only, and the only jobs that can write packages. Images are pushed
+  # untagged, so one that fails its smoke test is never reachable by tag.
+  push:
+    name: push (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/arc-runner
+          platforms: linux/${{ matrix.arch }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Smoke test the pushed image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: images/arc-runner/smoke-test.sh "${IMAGE}@${DIGEST}"
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir digests
+          touch "digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  tag:
+    name: tag multi-arch image
+    needs: push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag
+        run: |
+          version="$(sed -nE 's|^FROM ghcr\.io/actions/actions-runner:([0-9.]+)@sha256:.*|\1|p' images/arc-runner/Dockerfile)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::could not read the runner version from the Dockerfile's FROM line (got '${version}')"
+            exit 1
+          fi
+          ref="${IMAGE}:${version}-r${GITHUB_RUN_NUMBER}"
+
+          # A re-run keeps its run number, and pinned tags must never move.
+          # Only a definite "not found" counts as free; anything else stops here.
+          if err="$(docker buildx imagetools inspect "$ref" 2>&1 >/dev/null)"; then
+            echo "::error::${ref} already exists. Dispatch a new run to publish again."
+            exit 1
+          elif [[ "$err" != *"not found"* ]]; then
+            echo "::error::could not check whether ${ref} exists: ${err}"
+            exit 1
+          fi
+
+          sources=()
+          for file in digests/*; do sources+=("${IMAGE}@sha256:${file##*/}"); done
+          if [[ "${#sources[@]}" -ne 2 ]]; then
+            echo "::error::expected 2 digests, got ${#sources[@]}"
+            exit 1
+          fi
+          docker buildx imagetools create --tag "$ref" "${sources[@]}"
+          docker buildx imagetools inspect "$ref"
+          echo "REF=$ref" >> "$GITHUB_ENV"
+          echo "### Published \`${ref}\` (amd64, arm64)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Clusters pull this image without credentials, so the package must be public.
+      - name: Check anonymous pull
+        run: |
+          repo="${IMAGE#ghcr.io/}"
+          token="$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull&service=ghcr.io" | jq -r .token)" || token=
+          code="$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json" \
+            "https://ghcr.io/v2/${repo}/manifests/${REF##*:}")" || code=000
+          if [[ "$code" == 200 ]]; then
+            echo "Pullable without credentials." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::${REF} can't be pulled anonymously (HTTP ${code}). If the package is private, make it public in its settings."
+          fi

@@ -115,6 +115,22 @@ Without drafting, every push re-reviews (more runs) and a request for changes cl
 
 **Billing.** With the optional LiteLLM gateway secrets passed, a review bills the homelab's Anthropic API credit through LiteLLM's `/anthropic-api` route (LiteLLM's server-held key, capped by the `LITELLM_CI_KEY` budget). If that route is down, not deployed, or the key is over budget, the review falls back to the caller's subscription credential (`CLAUDE_CODE_OAUTH_TOKEN`), through the LiteLLM `/anthropic` pass-through or direct to Anthropic. The job summary's **Model route** line says which. Details in [AGENTS.md](AGENTS.md#claude-pr-reviewyml--claude-pr-review).
 
+## ARC Runner Image
+
+[`images/arc-runner`](images/arc-runner/Dockerfile) is a job image for self-hosted [Actions Runner Controller](https://github.com/actions/actions-runner-controller) runners. It adds common CI tools to the official [`actions-runner`](https://github.com/actions/runner/pkgs/container/actions-runner) image, for pods that run as uid 1001 with no capabilities and no `sudo`:
+
+- **CLIs:** `gh`, `helm`, `kubeconform`, `pre-commit`, `shellcheck`, `uv`, `yq`
+- **System packages:** `gcc`, `make` and libc headers (enough for `go test -race`), `pip`, `pipx`, `venv`, `xz`, `zip`
+- **Already in the base:** `curl`, `git`, `jq`, `python3`, `unzip`
+
+Go, Node and OpenTofu are left to the `setup-*` actions.
+
+```
+ghcr.io/jedwards1230/arc-runner:<runner version>-r<build number>   # e.g. 2.338.0-r12
+```
+
+Images are built for `linux/amd64` and `linux/arm64`. Tags never move, and there is no `latest`. [`arc-runner-image.yml`](.github/workflows/arc-runner-image.yml) publishes a new one on each merge to `main` that changes the image, independently of this repo's own releases.
+
 ## Version Pinning
 
 You can pin to specific versions of these workflows:
