@@ -33,6 +33,30 @@ CI only lints. This repo's own PR review calls the released `@v1`, so a PR here 
 4. Check that run: `gh api repos/<owner>/<caller>/actions/runs/<run-id> --jq '.referenced_workflows'` shows your SHA, the review step ran rather than being skipped, and the PR has a summary comment with a 🔴, 🟡 or 🟢 verdict. A green check alone is not proof.
 5. Release, then restore the caller's previous ref or move it to the new release.
 
+## Testing an ai-release change before releasing it
+
+With `dry_run: true`, `ai-release.yml` computes the version and writes the notes, but skips the chart bump, the tag and the GitHub Release. To exercise a change, dry-run it from one caller repo before `v1` moves:
+
+1. Push the change to a branch here and copy its full commit SHA.
+2. Pick a low-traffic caller whose `release.yml` has a `dry_run` dispatch input and passes it to `ai-release.yml`. Read the caller's other jobs first: the `tag` output is set in a dry run too, so any job that builds, publishes or moves tags must check `dry_run` itself.
+3. In that repo, push a temporary branch that changes only the `uses:` pin to `ai-release.yml@<sha>`. Don't open a PR.
+4. Start the dry run from that branch:
+
+   ```bash
+   gh workflow run release.yml --repo <owner>/<caller> --ref <branch> -f bump_type=minor -f dry_run=true
+   ```
+
+   The notes still describe the caller's `main` (`release_branch`), not your temporary branch. `minor` and `major` use Sonnet and the changes since the last `X.Y.0` or `X.0.0`; `patch` uses Haiku and the changes since the last tag. The run makes one small paid model call.
+5. Check that run. A green check alone is not proof, because the workflow falls back to GitHub's native notes when the model call fails.
+   - `gh api repos/<owner>/<caller>/actions/runs/<run-id> --jq '.referenced_workflows'` shows your SHA.
+   - The `Commit version bump and create tag` and `Create GitHub Release` steps were skipped.
+   - The job log has `Response model:` and `Release body assembled from: ai`, and the run summary shows the notes.
+6. Delete the temporary branch, and check that the caller's tags and releases haven't changed.
+
+A branch can read the caller's repository secrets, but not the secrets of an environment that only allows `main`. If the log says `ANTHROPIC_API_KEY not set`, the caller doesn't pass the key and the run tests only the fallback.
+
+A dry run doesn't exercise the chart bump, the tag push or creating the release.
+
 ## Documentation
 
 Keep documentation current as part of the change, not as a follow-up — update the README and any affected sections in the same PR. A new or changed workflow input/output → the relevant table in `README.md`; a changed release mechanic → the Releases section below.
