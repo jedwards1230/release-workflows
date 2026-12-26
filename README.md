@@ -15,26 +15,28 @@ For Claude Code plugin marketplace validation, see [jedwards1230/claude-plugin-a
 - **GitHub Releases**: Creates releases with proper tagging and artifact handling
 - **Moving Tags**: Maintains major and minor version tags (e.g., `v1`, `v1.2`) for reusable-workflow consumers
 
-## Workflow
+## Workflows
 
 ### AI Release (`ai-release.yml`)
 
 Full-featured release workflow: computes the next version (semver bump or explicit override), optionally bumps a Helm chart version into the tagged commit, generates AI release notes (Haiku for patch, Sonnet for minor/major, cumulative diff for non-patch), and either creates the GitHub Release directly or hands the body back to the caller to chain build/publish jobs.
 
+The caller grants `contents: write` and `pull-requests: read`.
+
 #### Inputs
 
-| Input | Description | Required | Default |
-|-------|-------------|----------|---------|
-| `service_name` | Short service identifier (e.g. `"my-app"`) used in commit messages | Yes | - |
-| `service_description` | One-line description used in the AI prompt | No | - |
-| `bump_type` | `patch`, `minor`, or `major` | Yes | - |
-| `version_override` | Explicit `X.Y.Z` (ignores `bump_type`) | No | - |
-| `tag_prefix` | Prefix before the `v` (e.g. `host-` → `host-v1.2.3`), for monorepos releasing several artifacts independently. Scopes both the previous-version lookup and the created tag. | No | `""` |
-| `chart_path` | Path to a `Chart.yaml` to bump (committed into tag, not pushed to main) | No | - |
-| `release_branch` | Branch to release from | No | `main` |
-| `dry_run` | Compute and preview without tagging | No | `false` |
-| `create_release` | Create the GitHub Release directly | No | `false` |
-| `latest` | Mark the release as "latest" | No | `true` |
+| Input | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `service_name` | string | Yes | - | Short service identifier (e.g. `"my-app"`) used in commit messages |
+| `service_description` | string | No | `""` | One-line description used in the AI prompt |
+| `bump_type` | string | Yes | - | `patch`, `minor`, or `major` |
+| `version_override` | string | No | `""` | Explicit `X.Y.Z` (ignores `bump_type`) |
+| `tag_prefix` | string | No | `""` | Prefix before the `v` (e.g. `host-` → `host-v1.2.3`), for monorepos releasing several artifacts independently. Scopes both the previous-version lookup and the created tag. Empty gives plain `vX.Y.Z`. |
+| `chart_path` | string | No | `""` | Path to a `Chart.yaml` to bump (committed into the tag, not pushed to main) |
+| `release_branch` | string | No | `main` | Branch to release from |
+| `dry_run` | boolean | No | `false` | Compute and preview without creating a tag or release |
+| `create_release` | boolean | No | `false` | Create the GitHub Release directly |
+| `latest` | boolean | No | `true` | Mark the release as "latest" (only when `create_release: true`) |
 
 #### Secrets
 
@@ -46,9 +48,9 @@ Full-featured release workflow: computes the next version (semver bump or explic
 
 | Output | Description |
 |--------|-------------|
-| `tag` | Release tag (e.g. `v1.2.3`) |
+| `tag` | Release tag (e.g. `v1.2.3`, or `host-v1.2.3` with `tag_prefix`) |
 | `version` | Version without leading `v` |
-| `prev_tag` | Previous semver tag |
+| `prev_tag` | Previous semver tag, or the root commit on a first release |
 | `changelog_ref` | Diff baseline used for release notes (cumulative for minor/major) |
 | `bump_type` | Resolved bump type |
 | `release_body` | **Base64-encoded** release body markdown. Callers MUST decode before use — see the example below. Base64 is used because GitHub Actions strips newlines and limits character set on job outputs. |
@@ -104,16 +106,108 @@ jobs:
 
 For a visible UI change, the reviewer checks the PR description for screenshots, a recording or a capture limitation with reproduction steps. If both evidence and fallback are missing, it reminds the author in the summary only. This does not block merging or verify the contents of attachments.
 
-Reusable AI pull-request review built on `anthropics/claude-code-action`. Every input is optional. The full input, secret, and behavior reference is in [AGENTS.md](AGENTS.md#claude-pr-reviewyml--claude-pr-review); the inputs below control what a review does when it finds a **blocking** issue (a correctness bug, a security or data-integrity flaw, a broken build/interface, or clearly wrong behavior; never nits or style).
+Reusable AI pull-request review built on `anthropics/claude-code-action`. Every input is optional. [docs/claude-pr-review.md](docs/claude-pr-review.md) explains how it behaves.
 
-| Input | Description | Default |
-|-------|-------------|---------|
-| `request_changes_on_blocking` | A blocking review submits a formal `REQUEST_CHANGES` review, authored by `claude[bot]`; a later review that finds no blocking issue dismisses it. The agent submits it through a generated wrapper that takes no arguments and can only request changes on this PR; the review body is a one- or two-sentence pointer to the blocking inline comments and the summary comment, which holds the verdict and detail. It is never given raw `gh pr review`, which would also allow `--approve`. A workflow step backstops it: it submits the review if the agent did not, and does the dismissing. Opt out with `request_changes_on_blocking: false`. | `true` |
-| `draft_on_blocking` | A blocking review also converts the PR to a draft (`gh pr ready --undo`), pausing automatic re-reviews until the author marks it ready for review. | `false` |
+The caller grants `contents: read`, `actions: read`, `pull-requests: write` and `id-token: write`.
+
+#### Inputs
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `focus` | string | `""` | Repo-specific guidance, appended to the prompt under `### Focus` |
+| `extra_plugins` | string | `""` | Newline-separated `name@marketplace` entries, added to `review-team@jedwards1230-plugins`. Recommended: the repo's language-quality plugin(s), e.g. `go-quality@jedwards1230-plugins` |
+| `extra_plugin_marketplaces` | string | `""` | Newline-separated marketplace git URLs, added to the default public marketplace |
+| `extra_allowed_tools` | string | `""` | Comma-separated tools, added to the default read-only set. A fixed deny list wins over these in every permission mode; an entry it fully or partly overrides (e.g. `Edit(src/*)`, `Bash(gh:*)`) draws a warning annotation |
+| `model` | string | `claude-haiku-5-5` | Review model |
+| `max_turns` | number | `50` | Max agent turns |
+| `permission_mode` | string | `""` | Empty runs only allowlisted tools. `auto` sends other tool calls to Claude Code's safety classifier instead of denying them. No other value is accepted |
+| `allowed_bots` | string | `github-actions` | Comma-separated bot actors allowed to trigger a review, or `*` for all |
+| `request_changes_on_blocking` | boolean | `true` | A blocking review submits a formal `REQUEST_CHANGES` review; a later review that finds no blocking issue dismisses it. See [Blocking issues](#blocking-issues) |
+| `draft_on_blocking` | boolean | `false` | A blocking review also converts the PR to a draft (`gh pr ready --undo`), pausing automatic re-reviews until the author marks it ready for review |
+| `review_drafts` | boolean | `false` | Review draft PRs too |
+| `skip_docs_only` | boolean | `true` | Skip the review when every changed file is Markdown |
+| `system_packages` | string | `""` | Whitespace- or newline-separated apt packages to install before the agent starts, for repos whose build or tests need system libraries (e.g. `libdbus-1-dev`). Names only: each must match `^[a-z0-9][a-z0-9._+-]*$`, or the job fails |
+
+#### Secrets
+
+| Secret | Required | Description |
+|--------|----------|-------------|
+| `CLAUDE_CODE_OAUTH_TOKEN` | One of the two | Claude subscription token (`claude setup-token`, Pro/Max/Team plan). Preferred over `ANTHROPIC_API_KEY`; the fallback when the LiteLLM API-credit route is configured but unavailable. Lasts about a year with no auto-refresh, so a review failing with 401 usually means it expired |
+| `ANTHROPIC_API_KEY` | One of the two | Metered API key, used only without an OAuth token and off the API-credit route |
+| `LITELLM_CI_KEY` | No | LiteLLM virtual key. Enables the gateway routes; its budget caps the API-credit route |
+| `LITELLM_CI_BASE_URL` | No | LiteLLM `/anthropic` pass-through URL on the tailnet, e.g. `https://<host>.<tailnet>.ts.net/anthropic`. Must end in `/anthropic`: the API-credit route (`/anthropic-api`, same host) is derived from it |
+| `LENS_TRACING_KEY` | No | LiteLLM Lens upload-only tracing key. Enables telemetry |
+| `LENS_CI_OTLP_ENDPOINT` | No | Lens OTLP ingest base URL without a `/v1/...` suffix, e.g. `https://<host>.<tailnet>.ts.net/lens-ingest` |
+| `TS_OAUTH_CLIENT_ID` | No | Tailscale federated-identity client ID, needed for the gateway and for telemetry |
+| `TS_AUDIENCE` | No | Tailscale federated-identity audience, needed for the gateway and for telemetry |
+
+#### Minimal caller
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  review:
+    uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review.yml@v1
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} # subscription (fallback when the API-credit route is down)
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # metered API (only without an OAuth token)
+      # optional: LiteLLM gateway (API-credit route) + Lens telemetry
+      LITELLM_CI_KEY: ${{ secrets.LITELLM_CI_KEY }}
+      LENS_TRACING_KEY: ${{ secrets.LENS_TRACING_KEY }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+      LITELLM_CI_BASE_URL: ${{ secrets.LITELLM_CI_BASE_URL }}
+      LENS_CI_OTLP_ENDPOINT: ${{ secrets.LENS_CI_OTLP_ENDPOINT }}
+```
+
+#### Blocking issues
+
+A **blocking** issue is a correctness bug, a security or data-integrity flaw, a broken build/interface, or clearly wrong behavior; never nits or style. The formal `REQUEST_CHANGES` review is authored by `claude[bot]`. The agent submits it through a generated wrapper that takes no arguments and can only request changes on this PR; the review body is a one- or two-sentence pointer to the blocking inline comments and the summary comment, which holds the verdict and detail. It is never given raw `gh pr review`, which would also allow `--approve`. A workflow step backstops it: it submits the review if the agent did not, and does the dismissing. Opt out with `request_changes_on_blocking: false`.
 
 Without drafting, every push re-reviews (more runs) and a request for changes clears itself on the next review that finds no blocking issue. With `draft_on_blocking: true`, the clearing review only runs once the author marks the PR ready for review. A docs-only skip or an errored review leaves an existing request in place until the next completed review. Callers that set `draft_on_blocking: true` explicitly keep drafting. Where the base branch requires no approving reviews (`required_approving_review_count: 0`, as on this repo's own ruleset), a `CHANGES_REQUESTED` review is expected to be advisory rather than merge-blocking; verify on rollout.
 
-**Billing.** With the optional LiteLLM gateway secrets passed, a review bills the homelab's Anthropic API credit through LiteLLM's `/anthropic-api` route (LiteLLM's server-held key, capped by the `LITELLM_CI_KEY` budget). If that route is down, not deployed, or the key is over budget, the review falls back to the caller's subscription credential (`CLAUDE_CODE_OAUTH_TOKEN`), through the LiteLLM `/anthropic` pass-through or direct to Anthropic. The job summary's **Model route** line says which. Details in [AGENTS.md](AGENTS.md#claude-pr-reviewyml--claude-pr-review).
+**Billing.** With the optional LiteLLM gateway secrets passed, a review bills the homelab's Anthropic API credit through LiteLLM's `/anthropic-api` route (LiteLLM's server-held key, capped by the `LITELLM_CI_KEY` budget). If that route is down, not deployed, or the key is over budget, the review falls back to the caller's subscription credential (`CLAUDE_CODE_OAUTH_TOKEN`), through the LiteLLM `/anthropic` pass-through or direct to Anthropic. The job summary's **Model route** line says which. Details in [docs/claude-pr-review.md](docs/claude-pr-review.md#credentials-gateway-and-telemetry).
+
+### Claude PR Review Cancel (`claude-pr-review-cancel.yml`)
+
+Cancels an in-flight review when its PR is merged or closed, which GitHub doesn't do on its own.
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `review_workflow` | string | `PR Review` | Display name (`name:`) of the caller workflow whose runs to cancel. Set it if yours is named differently, or nothing is cancelled |
+
+It takes no secrets. The calling job grants `actions: write`. Keep the review caller's `permissions` block, add `closed` to its triggers, and add a guarded job:
+
+```yaml
+name: PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened, closed]
+
+jobs:
+  review:
+    if: github.event.action != 'closed'
+    uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review.yml@v1
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  cancel-review:
+    if: github.event.action == 'closed'
+    permissions:
+      actions: write
+    uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review-cancel.yml@v1
+```
 
 ## ARC Runner Image
 
