@@ -5,7 +5,7 @@ Reusable GitHub Actions workflows for automated release management with semantic
 ## Prerequisites
 
 - [pre-commit](https://pre-commit.com/) for local git hooks
-- [actionlint](https://github.com/rhysd/actionlint) for workflow linting (optional but recommended)
+- [actionlint](https://github.com/rhysd/actionlint) for workflow linting (CI runs it on every PR)
 
 ## Build, test & lint
 
@@ -18,6 +18,16 @@ pre-commit run --all-files
 # Lint workflow files for Actions-specific correctness
 actionlint
 ```
+
+## Testing a review change before releasing it
+
+CI only lints. This repo's own PR review calls the released `@v1`, so a PR here is never reviewed by the code it changes. To exercise a change to `claude-pr-review.yml`, run it in one caller repo before `v1` moves:
+
+1. Push the change to a branch here and copy its full commit SHA.
+2. In one low-traffic caller repo, open a PR that changes only the `uses:` pin to `claude-pr-review.yml@<sha>`, and **merge it**. `claude-code-action` skips the review when the caller file differs from the default branch, so this PR passes without a real review and proves nothing.
+3. Open a new PR in that repo, branched from the updated default branch, that doesn't touch the caller file. Change at least one non-Markdown file (docs-only diffs are skipped) and don't leave it as a draft (drafts are skipped).
+4. Check that run: `gh api repos/<owner>/<caller>/actions/runs/<run-id> --jq '.referenced_workflows'` shows your SHA, the review step ran rather than being skipped, and the PR has a summary comment with a 🔴, 🟡 or 🟢 verdict. A green check alone is not proof.
+5. Release, then restore the caller's previous ref or move it to the new release.
 
 ## Documentation
 
@@ -38,7 +48,7 @@ Keep documentation current as part of the change, not as a follow-up — update 
 ## Pull requests
 
 - Open the PR against `main`.
-- Every PR runs CI. Resolve **all** review threads before the PR is merged.
+- Every PR runs CI ([`ci.yml`](.github/workflows/ci.yml): actionlint and the pre-commit hooks). Resolve **all** review threads before the PR is merged.
 - An automated code review runs on each PR via this repo's own `claude-pr-review.yml@v1` reusable (dogfooded in `claude-pr-review-caller.yml`); address and resolve its threads like any other review.
 - A PR can be merged once CI is green and all review threads are resolved.
 

@@ -1,0 +1,43 @@
+# Lints this repo's own workflows and runs the pre-commit hooks on every PR.
+# It can't exercise claude-pr-review.yml itself; see "Testing a review change
+# before releasing it" in CONTRIBUTING.md for that.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run actionlint
+        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2
+
+  pre-commit:
+    name: pre-commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # pipx is preinstalled on GitHub-hosted runners and avoids the
+      # externally-managed-environment error of a bare `pip install`.
+      - name: Install pre-commit
+        run: pipx install pre-commit
+
+      - name: Run hooks
+        run: |
+          pre-commit run --all-files --show-diff-on-failure
+          echo "pre-commit: all hooks passed" >> "$GITHUB_STEP_SUMMARY"

@@ -13,7 +13,8 @@ Published by `jedwards1230` and consumed by repos that pin `@v1`.
 ├── claude-pr-review.yml     # Reusable: AI PR review via claude-code-action@v1
 ├── claude-pr-review-cancel.yml  # Reusable: cancel an in-flight review when its PR merges/closes
 ├── claude-pr-review-caller.yml  # This repo's own PR review (calls claude-pr-review.yml@v1 + cancel)
-└── release.yml              # This repo's own release (calls ai-release.yml, moves @v0 tag)
+├── ci.yml                   # This repo's own PR checks: actionlint + pre-commit hooks
+└── release.yml              # This repo's own release (calls ai-release.yml, moves the @v1 / @v1.x tags)
 ```
 
 ## Workflows
