@@ -13,3 +13,15 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # Bumps the runner version and digest in the ARC runner image's FROM line.
+  # Merging that PR publishes a new image (arc-runner-image.yml).
+  - package-ecosystem: docker
+    directory: "/images/arc-runner"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: ["dependency", "chore"]
+    commit-message:
+      prefix: "deps(docker)"

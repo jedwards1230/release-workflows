@@ -8,8 +8,13 @@ Published by `jedwards1230` and consumed by repos that pin `@v1`.
 ## Repo at a glance
 
 ```
+images/arc-runner/
+├── Dockerfile               # Job image for self-hosted ARC runners
+└── smoke-test.sh            # Runs a built image under the pods' restrictions
+
 .github/workflows/
 ├── ai-release.yml           # Primary reusable: version + tag + AI release notes
+├── arc-runner-image.yml     # Not a reusable: builds and publishes images/arc-runner to GHCR
 ├── claude-pr-review.yml     # Reusable: AI PR review via claude-code-action@v1
 ├── claude-pr-review-cancel.yml  # Reusable: cancel an in-flight review when its PR merges/closes
 ├── claude-pr-review-caller.yml  # This repo's own PR review (calls claude-pr-review.yml@v1 + cancel)
@@ -542,6 +547,32 @@ jobs:
 > The `if:` guards keep the review off `closed` events and the canceller off the
 > review events. This repo's own `claude-pr-review-caller.yml` dogfoods it via a
 > local-path call (`./.github/workflows/claude-pr-review-cancel.yml`).
+
+---
+
+## ARC runner image
+
+`images/arc-runner` is the job image for self-hosted Actions Runner Controller
+runners: `ghcr.io/actions/actions-runner` plus common CI tools.
+`arc-runner-image.yml` publishes it to `ghcr.io/jedwards1230/arc-runner` on every
+merge to `main` that touches the image or the workflow. That is separate from
+`release.yml`: no git tag, no GitHub Release, and `v1` doesn't move.
+
+- **Tag:** only `<runner version>-r<run_number>` (`2.338.0-r12`). Tags never
+  move; to rebuild, dispatch the workflow from `main` for a new `-rN`.
+- **Runner version** comes from the Dockerfile's `FROM` line. Keep the literal
+  `tag@sha256:digest` form: Dependabot bumps it, and the tag and smoke test parse it.
+- **Other tool versions** are `ARG *_VERSION` with a checksum per architecture.
+  Nothing bumps them automatically.
+- **No sudo at run time**, so any system package a job needs goes in the image.
+  Leave out what `setup-*` actions install (Go, Node, OpenTofu).
+- **New tool?** Add it to `smoke-test.sh` too. PRs build and smoke-test both
+  architectures without pushing.
+
+```bash
+docker build -t arc-runner:test images/arc-runner
+images/arc-runner/smoke-test.sh arc-runner:test
+```
 
 ---
 
