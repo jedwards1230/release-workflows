@@ -106,7 +106,7 @@ jobs:
 
 For a visible UI change, the reviewer checks the PR description for screenshots, a recording or a capture limitation with reproduction steps. If both evidence and fallback are missing, it reminds the author in the summary only. This does not block merging or verify the contents of attachments.
 
-Reusable AI pull-request review built on `anthropics/claude-code-action`. Every input is optional. [AGENTS.md](AGENTS.md#claude-pr-reviewyml--claude-pr-review) explains how it behaves.
+Reusable AI pull-request review built on `anthropics/claude-code-action`. Every input is optional. [docs/claude-pr-review.md](docs/claude-pr-review.md) explains how it behaves.
 
 The caller grants `contents: read`, `actions: read`, `pull-requests: write` and `id-token: write`.
 
