@@ -80,6 +80,7 @@ echo "ok  python3 -m venv"
 
 # User-level installs must be writable and on PATH.
 mkdir -p "$HOME/.local/bin" "$HOME/.cache"
+[[ -w "$HOME/.local/bin" && -w "$HOME/.cache" ]] || fail "$HOME/.local/bin or $HOME/.cache not writable"
 [[ ":$PATH:" == *":$HOME/.local/bin:"* ]] || fail "$HOME/.local/bin not on PATH"
 echo "ok  user install dir"
 IN_CONTAINER

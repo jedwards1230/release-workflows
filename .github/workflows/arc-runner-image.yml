@@ -135,6 +135,7 @@ jobs:
           name: digest-${{ matrix.arch }}
           path: digests/*
           if-no-files-found: error
+          overwrite: true # a re-run of this job uploads the same name again
           retention-days: 1
 
   tag:
