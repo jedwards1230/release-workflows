@@ -127,13 +127,20 @@ on:
       allowed_bots:
         description: >-
           Comma-separated bot actors whose triggering events are allowed to run
-          the review (or '*' for all). Defaults to 'github-actions' so a CI
-          auto-format/auto-fix push (which re-triggers `synchronize` as the
-          github-actions bot) still gets reviewed instead of hard-failing the
-          action with "Workflow initiated by non-human actor".
+          the review (or '*' for all). Matched case-insensitively, with or
+          without the `[bot]` suffix. Defaults to 'github-actions,lilbro-paseo'
+          so these don't hard-fail the action with "Workflow initiated by
+          non-human actor": a CI auto-format/auto-fix push (which re-triggers
+          `synchronize` as the github-actions bot), and PRs opened or pushed by
+          the Paseo cloud agent's GitHub App (lilbro-paseo[bot]). That App
+          already has contents and workflows write on the repos it works in, so
+          any branch it pushes already runs workflows with the repo's secrets;
+          letting its PR events run the review exposes no new secret. Setting
+          this input replaces the default, so a caller adding a bot must list
+          these two as well to keep them.
         required: false
         type: string
-        default: "github-actions"
+        default: "github-actions,lilbro-paseo"
       draft_on_blocking:
         description: >-
           OFF by default (opt-in). When true, a review that posts one or more

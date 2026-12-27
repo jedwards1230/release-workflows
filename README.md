@@ -121,7 +121,7 @@ The caller grants `contents: read`, `actions: read`, `pull-requests: write` and 
 | `model` | string | `claude-haiku-5-5` | Review model |
 | `max_turns` | number | `50` | Max agent turns |
 | `permission_mode` | string | `""` | Empty runs only allowlisted tools. `auto` sends other tool calls to Claude Code's safety classifier instead of denying them. No other value is accepted |
-| `allowed_bots` | string | `github-actions` | Comma-separated bot actors allowed to trigger a review, or `*` for all |
+| `allowed_bots` | string | `github-actions,lilbro-paseo` | Comma-separated bot actors allowed to trigger a review, or `*` for all. Matched case-insensitively, with or without `[bot]`. Setting it replaces the default, so keep both entries when adding a bot. `lilbro-paseo` is the Paseo cloud agent's GitHub App; see [Skipped PRs](docs/claude-pr-review.md#skipped-prs) |
 | `request_changes_on_blocking` | boolean | `true` | A blocking review submits a formal `REQUEST_CHANGES` review; a later review that finds no blocking issue dismisses it. See [Blocking issues](#blocking-issues) |
 | `draft_on_blocking` | boolean | `false` | A blocking review also converts the PR to a draft (`gh pr ready --undo`), pausing automatic re-reviews until the author marks it ready for review |
 | `review_drafts` | boolean | `false` | Review draft PRs too |
