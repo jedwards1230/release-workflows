@@ -154,7 +154,21 @@ same branch whose actor is *not* dependabot (a user rebase or a github-actions
 push) — those slipped past the actor-only check and cost 2–3 paid review rounds
 per dependabot PR. A job-level skip reports the check as `skipped`, which GitHub
 counts as passing, so it never blocks merge. Other bot actors are governed by
-`allowed_bots` (default `github-actions`), passed into claude-code-action.
+`allowed_bots`, passed into claude-code-action. Any bot not in it hard-fails the
+review with `Workflow initiated by non-human actor`. The default is
+`github-actions,lilbro-paseo`:
+
+- `github-actions` covers a CI auto-format or auto-fix push, which re-triggers
+  `synchronize` as the github-actions bot.
+- `lilbro-paseo` is the Paseo cloud agent's GitHub App (`lilbro-paseo[bot]`),
+  which opens and pushes PRs on its own. That App already holds contents and
+  workflows write on the repos it works in, so any branch it pushes already runs
+  workflows with the repo's secrets. Reviewing its PRs exposes no new secret.
+
+claude-code-action matches entries case-insensitively and strips a trailing
+`[bot]` from both sides, so `lilbro-paseo` and `lilbro-paseo[bot]` are
+equivalent. A caller that sets `allowed_bots` replaces the default, so it must
+list both entries to keep them.
 
 **Docs-only skip.** A `Detect docs-only diff` step also skips the actual
 Claude call (`skip_docs_only: true` by default) when every changed file ends
