@@ -47,12 +47,10 @@ checklist) it reviews inline with that skill loaded. Parts **no** domain skill
 covers it delegates to the best-fitting agent (Task tool), even on a small diff
 and even when another part is covered: with no matching skill the reviewer
 works from general knowledge, and the failure mode is a confident wrong claim
-about a half-known API, not silence. The always-installed generic
-`review-team:review-team` skill does not count as domain coverage. Covered
-parts are delegated too for large diffs (~300+ changed lines), several
-dimensions needing real scrutiny, or high-stakes surfaces
-(security/auth/data-integrity/destructive infra). Capped at 3 agents,
-preferring a skill-preloaded language-quality reviewer over a generic one.
+about a half-known API, not silence. Covered parts are delegated too for large
+diffs (~300+ changed lines), several dimensions needing real scrutiny, or
+high-stakes surfaces (security/auth/data-integrity/destructive infra). Capped at
+3 agents, preferring a skill-preloaded language-quality reviewer over a generic one.
 Only the trivial class (docs, comments, plain config-value edits, dependency
 bumps) skips both; permissions, secrets, auth and conditions never count as
 trivial. Repos with a matching quality plugin should pass it via `extra_plugins`
