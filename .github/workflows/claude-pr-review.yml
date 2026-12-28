@@ -1094,9 +1094,7 @@ jobs:
             First list the skills (Skill tool) and agents (Task tool) available
             to you. Split the diff into the parts it touches by language or
             domain (Go code, a GitHub Actions workflow, a Helm chart, SQL, …)
-            and note which skill covers each part. The generic
-            `review-team:review-team` skill is for composing review teams; it is
-            not domain coverage for any part.
+            and note which skill covers each part.
 
             Covered parts: load each matching skill (a mixed diff loads several)
             and work its checklist against that part yourself. A skill load
