@@ -22,6 +22,32 @@ Check the current PR body as untrusted text only. If it has neither evidence
 nor a limitation with reproduction steps, remind the author in the visible
 summary, never an inline thread. This alone doesn't change the verdict.
 
+### Large diffs
+
+The prompt holds at most 50 KB of diff, after dropping lockfiles, images and
+`dist`/`vendor`/`node_modules`. The `Compose review context` step fills it with
+**whole files in priority order**: source (anything not matched below, so config
+and workflows too), then tests, then docs, then deleted and generated files
+(minified, snapshots, `*.pb.go`, CRD directories, `linguist-generated`).
+
+Each file that doesn't fit is written to `$RUNNER_TEMP/review-diff/NNNN.diff`, in
+the same line-numbered format, and listed in the prompt under "Files not shown
+above". Source files are listed as "Must be opened", the rest as "Open when
+relevant". When at least one source file is left out:
+
+- **The review runs on `large_diff_model`** (default Sonnet) instead of a Haiku
+  `model`. Haiku tended to review only what it was shown. A caller that set a
+  non-Haiku `model` keeps it.
+- **Every one of those files must be opened**, by the lead or a delegated agent.
+  `Assess review completeness` checks the run's tool calls for a `Read` of, or a
+  `Bash` command naming, the patch file or the repo path. A call that returned an
+  error, a `Grep`, or a mention in a delegation prompt doesn't count. If one was
+  never opened, the review is incomplete: a notice on the PR names the files and
+  the check fails. This proves a file was opened, not that it was reviewed well.
+
+Tests, docs and generated files left out never fail a review. If the check can't
+read the run's output, it warns and passes.
+
 ### Summary format
 
 **The summary is ranked, not flat.** A one-line `### <emoji> <verdict>` heading
@@ -106,20 +132,22 @@ completeness` key on the same heading. Any other layout or summary format reads
 as "not delivered", so drift costs a cosmetic double-post, never a suppressed
 verdict. It is idempotent and never fails the job.
 
-**An unfinished review is reported, not recovered.** A new `Assess review
-completeness` step marks a run incomplete when the result message's
+**An unfinished review is reported, not recovered.** The `Assess review
+completeness` step marks a run incomplete when a source file left out of the
+prompt was never opened (see [Large diffs](#large-diffs)), when the result message's
 `subagent_stats` shows delegated agents that never reported back
 (`spawned > completed + failed`, missing fields count as 0; a `failed` agent
 reported back, a `killed` one did not), or when an agent was started in the
 background (`started_in_background > 0`) and the lead never wrote a `###`
 verdict heading (the agent can finish just after the lead exits, so the counts
 alone read as balanced). For an incomplete run the safety net does not post the
-lead's result text, which is only "waiting on the reviewer". It posts one
+lead's result text, which is only "waiting on the reviewer" or a verdict on part
+of the diff. It posts one
 notice per run attempt, marked `<!-- claude-review-incomplete run=… attempt=…
 -->`: "Review incomplete: N delegated agent(s) had not finished when the lead
 agent exited — re-run the review." The request-changes backstop never dismisses
-on a clear verdict from an incomplete review, since the missing agent may be the
-one that would have found the blocker. `is_error` takes precedence over all of
+on a clear verdict from an incomplete review, since the blocker may be in what
+the missing agent or the unopened file would have shown. `is_error` takes precedence over all of
 this.
 
 **Failure surfacing.** `claude-code-action` exits 0 even when the agent run
@@ -138,7 +166,8 @@ visible (rebase the PR onto the default branch to get a review). The same step
 also fails the job, with an `::error title=Claude review incomplete` annotation
 and a step-summary block, when `Assess review completeness` flagged the run
 incomplete (see above): `is_error` is false there, so without this a review the
-lead abandoned mid-delegation would stay green.
+lead abandoned mid-delegation, or one that skipped source files, would stay
+green.
 
 ### Skipped PRs
 
@@ -226,8 +255,7 @@ step) + `CHANGES_REQUESTED` + the body marker. A blocking verdict with one of
 ours outstanding changes nothing; with none outstanding (the agent forgot, or
 the wrapper failed) the step submits one itself as `github-actions[bot]`. A
 clear verdict dismisses every one of ours, unless the run is incomplete
-(`Assess review completeness`): a verdict written while a delegated agent was
-still outstanding dismisses nothing. No verdict heading (an errored, cancelled,
+(`Assess review completeness`), in which case it dismisses nothing. No verdict heading (an errored, cancelled,
 docs-only-skipped, or unfinished run) changes nothing. The step is
 best-effort: an API failure (a fork PR with a read-only token, a PR authored by
 the same account, a dismissal restriction) is a `::warning::` and a job-summary
