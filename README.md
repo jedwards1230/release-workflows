@@ -119,6 +119,7 @@ The caller grants `contents: read`, `actions: read`, `pull-requests: write` and 
 | `extra_plugin_marketplaces` | string | `""` | Newline-separated marketplace git URLs, added to the default public marketplace |
 | `extra_allowed_tools` | string | `""` | Comma-separated tools, added to the default read-only set. A fixed deny list wins over these in every permission mode; an entry it fully or partly overrides (e.g. `Edit(src/*)`, `Bash(gh:*)`) draws a warning annotation |
 | `model` | string | `claude-haiku-5-5` | Review model |
+| `large_diff_model` | string | `claude-sonnet-5-6` | Model used instead of `model` when a changed source file didn't fit in the prompt. Applies only when `model` is a Haiku model. `""` turns it off. See [Large diffs](docs/claude-pr-review.md#large-diffs) |
 | `max_turns` | number | `50` | Max agent turns |
 | `permission_mode` | string | `""` | Empty runs only allowlisted tools. `auto` sends other tool calls to Claude Code's safety classifier instead of denying them. No other value is accepted |
 | `allowed_bots` | string | `github-actions,lilbro-paseo` | Comma-separated bot actors allowed to trigger a review, or `*` for all. Matched case-insensitively, with or without `[bot]`. Setting it replaces the default, so keep both entries when adding a bot. `lilbro-paseo` is the Paseo cloud agent's GitHub App; see [Skipped PRs](docs/claude-pr-review.md#skipped-prs) |
