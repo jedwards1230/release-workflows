@@ -127,6 +127,7 @@ The caller grants `contents: read`, `actions: read`, `pull-requests: write` and 
 | `draft_on_blocking` | boolean | `false` | A blocking review also converts the PR to a draft (`gh pr ready --undo`), pausing automatic re-reviews until the author marks it ready for review |
 | `review_drafts` | boolean | `false` | Review draft PRs too |
 | `skip_docs_only` | boolean | `true` | Skip the review when every changed file is Markdown |
+| `ci_context` | string | `""` | Workflow file names (e.g. `render-check.yml`) to wait for before reviewing. If one fails, the review is skipped; otherwise its report goes into the prompt. See [CI results in the review](#ci-results-in-the-review) |
 | `system_packages` | string | `""` | Whitespace- or newline-separated apt packages to install before the agent starts, for repos whose build or tests need system libraries (e.g. `libdbus-1-dev`). Names only: each must match `^[a-z0-9][a-z0-9._+-]*$`, or the job fails |
 
 #### Secrets
@@ -169,6 +170,33 @@ jobs:
       LITELLM_CI_BASE_URL: ${{ secrets.LITELLM_CI_BASE_URL }}
       LENS_CI_OTLP_ENDPOINT: ${{ secrets.LENS_CI_OTLP_ENDPOINT }}
 ```
+
+#### CI results in the review
+
+Name a workflow in `ci_context` to hold the review until that workflow passes, and to show the reviewer what it found:
+
+```yaml
+    with:
+      ci_context: render-check.yml
+```
+
+The named workflow runs on `pull_request`. To give the reviewer a report, it uploads an artifact named `review-context` that holds one file, `review-context.md`:
+
+```yaml
+      - uses: actions/upload-artifact@<sha>
+        with:
+          name: review-context
+          path: ${{ runner.temp }}/review-context.md
+          overwrite: true # "Re-run all jobs" uploads it again
+```
+
+| The workflow's run on the PR's head commit | Review |
+|---|---|
+| Passed | Runs with the report, or with a note that there is none |
+| Failed, timed out or couldn't start | Skipped |
+| Never started or was cancelled (90 seconds per workflow), or is still running after 12 minutes in total for all workflows | Runs, with a note |
+
+Put the most important lines first: all reports together get 20 KB of the prompt, and the reviewer is pointed to a file for the rest. Leave secrets out, because anyone who can read the repo can download the artifact. After re-running a failed workflow without a new push, use **Re-run all jobs** on the review workflow too. [CI context](docs/claude-pr-review.md#ci-context) explains the design.
 
 #### Blocking issues
 

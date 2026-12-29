@@ -69,6 +69,8 @@ Hard rules:
   because a verdict is missing.
 - **An errored or unfinished review must fail the job.** `claude-code-action` exits 0 on
   both. Deliberate skips stay green.
+- **`ci_context` reports are untrusted.** Keep them quoted, capped and labelled, and let only
+  a failed CI run stop the review.
 - **Delegated agents run in the foreground.** The run ends with the lead agent's turn and
   kills the rest. Keep both the prompt instruction and
   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which is set in two `settings` JSONs.

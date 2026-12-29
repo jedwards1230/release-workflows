@@ -169,6 +169,34 @@ incomplete (see above): `is_error` is false there, so without this a review the
 lead abandoned mid-delegation, or one that skipped source files, would stay
 green.
 
+### CI context
+
+With `ci_context` set, a `Wait for CI` job (`ci`) runs before `review`. It polls
+the Actions API for each named workflow's `pull_request` run on the PR's head
+commit. Without the input the job is skipped, which shows as one extra skipped
+check, and the review behaves as before.
+
+- **Why the reusable waits**, rather than the caller using `needs:`: `needs:`
+  works only inside one workflow file, so the review would have to move into the
+  CI workflow. That breaks what identifies a review run by its workflow file
+  (history, health reports) and mixes CI failures with review failures. A
+  `workflow_run` trigger would keep the files apart, but such a run has no
+  `pull_request` payload and doesn't show up on the PR.
+- **Why workflow runs, not check runs**: `actions: read` is enough for them, and
+  callers already grant it.
+- **Only a failed run stops the review.** Every other outcome, including the
+  `ci` job breaking, lets the review run with the state named in the prompt, so
+  a gap in CI can't silently turn reviews off. The `ci` job stays green when it
+  stops a review: the failed workflow is already red.
+- **Reports are untrusted.** A PR can change what its own CI uploads. `Collect CI
+  reports` reads one named file from the artifact, strips control characters,
+  quotes every line with `> ` so it can't imitate a prompt heading, and caps the
+  total at 20 KB of whole lines. The full text is saved on the runner and named
+  in the prompt when it was shortened. The heading and the untrusted-data notice
+  are part of the step's output, so they are absent when the input is empty.
+- **Runs are matched** by workflow file, head commit, head repository and, when
+  GitHub lists them, PR number (two PRs can share a branch). The newest run wins.
+
 ### Skipped PRs
 
 **Skipped by default.** The `review` job's `if:` skips **draft** PRs (opt out
