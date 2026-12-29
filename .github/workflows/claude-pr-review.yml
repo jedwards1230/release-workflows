@@ -371,8 +371,8 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -uo pipefail
-          MAX_WAIT=720  # for a run to finish
-          NO_RUN_WAIT=90  # for a run to appear, or to replace a cancelled one
+          MAX_WAIT=720  # for all runs to finish
+          NO_RUN_WAIT=90  # per workflow: for a run to appear, or to replace a cancelled one
           POLL=10
 
           read -ra FILES <<< "$(tr '\n' ' ' <<< "$WORKFLOWS")"
@@ -399,6 +399,7 @@ jobs:
           RUNS='[]'
           STOP=false
           for wf in "${FILES[@]}"; do
+            START=$SECONDS
             while :; do
               id="" status="" conclusion="" url="" state=""
               IFS=$'\t' read -r id status conclusion url <<< "$(latest "$wf")"
@@ -408,10 +409,10 @@ jobs:
                 case "$conclusion" in
                   success) state=passed ;;
                   failure|timed_out|startup_failure) state=failed ;;
-                  *) [ "$SECONDS" -lt "$NO_RUN_WAIT" ] || state="$conclusion" ;;
+                  *) [ $((SECONDS - START)) -lt "$NO_RUN_WAIT" ] || state="$conclusion" ;;
                 esac
               elif [ -z "$status" ]; then
-                [ "$SECONDS" -lt "$NO_RUN_WAIT" ] || state=missing
+                [ $((SECONDS - START)) -lt "$NO_RUN_WAIT" ] || state=missing
               fi
               if [ -z "$state" ] && [ "$SECONDS" -ge "$MAX_WAIT" ]; then state=unfinished; fi
               [ -n "$state" ] && break

@@ -193,8 +193,8 @@ The named workflow runs on `pull_request`. To give the reviewer a report, it upl
 | The workflow's run on the PR's head commit | Review |
 |---|---|
 | Passed | Runs with the report, or with a note that there is none |
-| Failed or timed out | Skipped |
-| Never started or was cancelled (90 seconds), or is still running after 12 minutes | Runs, with a note |
+| Failed, timed out or couldn't start | Skipped |
+| Never started or was cancelled (90 seconds), or is still running 12 minutes after the wait began | Runs, with a note |
 
 Put the most important lines first: all reports together get 20 KB of the prompt, and the reviewer is pointed to a file for the rest. Leave secrets out, because anyone who can read the repo can download the artifact. After re-running a failed workflow without a new push, use **Re-run all jobs** on the review workflow too. [CI context](docs/claude-pr-review.md#ci-context) explains the design.
 
