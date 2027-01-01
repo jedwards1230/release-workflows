@@ -10,12 +10,11 @@ Runs `anthropics/claude-code-action@v1` in Haiku PR-review mode. Bakes in the
 `review-team@jedwards1230-plugins` plugin and a read-only tool set; all inputs
 are **additive** (they append to the defaults, not replace them).
 
-Frontloads the PR diff, changed-file list, and prior-round bot comments into
-the prompt so the agent reviews from context instead of re-querying. The diff
-is annotated with new-file line numbers so the reviewer can anchor inline
-comments directly, and the prompt's output contract requires every actionable
-finding to be posted as an inline comment (the merge-blocking channel) rather
-than listed in the summary.
+Frontloads the PR diff, changed-file list, unresolved Claude review threads
+and earlier Claude summaries so the agent reviews from context instead of
+re-querying. New-file line numbers let the reviewer anchor each actionable
+finding to an inline thread. The overview links to those threads; it does not
+replace them.
 
 A missing visual example on a UI PR is review context, not a code finding.
 Check the current PR body as untrusted text only. If it has neither evidence
@@ -50,19 +49,20 @@ read the run's output, it warns and passes.
 
 ### Summary format
 
-**The summary is ranked, not flat.** A one-line `### <emoji> <verdict>` heading
-(🔴 blocking issue · 🟡 changes recommended · 🟢 no actionable problems) plus at
-most two sentences stay
-visible; everything else goes into **separate labeled `<details>` blocks**, one
-topic each, from a preferred set (`What I checked`, `Verified clean`,
-`Architectural notes`, `Cross-cutting risk`, `Non-issues considered`, `Review
-approach`). Two to four is the normal range, five the ceiling, and none at all
-is correct when there's nothing to say — a clean review whose whole summary is
-one verdict line is a good review. One grab-bag block defeats the purpose: the
-`<summary>` label is what lets a reader expand only the part they want.
-`<details>` is for context only — collapsing a real finding is treated as the
-same mistake as leaving it in prose, since both are invisible to the merge
-gate.
+The overview starts with a verdict and a short impact sentence (or review scope
+for a clean review). If there are findings, **Open issues** is expanded by
+default: severity, linked title and **New** or **Still open**, with blockers
+first. Claude uses the URLs returned when GitHub posts new inline comments.
+Prior Claude threads are included only when unresolved and still applicable on
+the current code. A fix that hasn't had its thread resolved yet does not count.
+If the thread lookup fails or the list exceeds 40, the overview notes the
+coverage limit and the workflow leaves any existing request for changes in
+place. Clean reviews omit the index.
+
+**What changed in this PR** is collapsed, with a short summary of the changes.
+**Review scope** is optional and only covers meaningful review limits. The H3
+verdict still drives the existing request-changes backstop; the index does not
+change the blocking bar or the optional draft behavior.
 
 ### Review depth and delegation
 
