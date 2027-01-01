@@ -716,30 +716,25 @@ jobs:
               echo 'BLOCKING means an issue that should stop the merge: a correctness bug, a'
               echo 'security or data-integrity flaw, a broken build/interface, or a clearly wrong'
               echo 'behavior. It does NOT mean nits, style, naming, optional refactors, or'
-              echo '"consider" suggestions. A blocking issue is one you raised as an inline comment.'
+              echo '"consider" suggestions. A blocker must have an inline comment, new or still'
+              echo 'open from a previous round and confirmed against the current diff.'
               echo ''
-              echo '- If you posted ONE OR MORE blocking inline comments: write the summary with the'
-              echo '  🔴 verdict emoji, and in its VISIBLE part (never inside a <details> block)'
+              echo '- If you confirmed ONE OR MORE blockers with inline comments: lead with the'
+              echo '  🔴 verdict and add a short visible note after the impact sentence;'
               if [ "$DRAFT" = "true" ] && [ "$RC" = "true" ]; then
-                echo '  state plainly that this review is requesting changes and that you are setting'
-                echo '  the PR to draft to pause automatic re-reviews, that the author should address'
-                echo '  the blocking inline comments, resolve those threads, and mark the PR "Ready for'
-                echo '  review" to request a fresh review, and that the next review that finds no'
-                echo '  blocking issues will clear the request. Then submit the request for changes'
-                echo '  (see below), and only after that run:'
+                echo '  say that changes are requested and the PR is being drafted, and to resolve the'
+                echo '  blockers and mark it "Ready for review" for a fresh review.'
+                echo '  Submit the request for changes (see below), and only after that run:'
                 # shellcheck disable=SC2016 # the backticks are literal markdown
                 printf '  `gh pr ready %s --undo` as your final action.\n' "$PR_NUMBER"
               elif [ "$DRAFT" = "true" ]; then
-                echo '  state plainly that you are setting the PR to draft to pause automatic'
-                echo '  re-reviews, and that the author should address the blocking inline comments,'
-                echo '  resolve those threads, and mark the PR "Ready for review" to request a fresh'
+                echo '  say that the PR is being drafted, and to resolve the blockers and mark it'
+                echo '  "Ready for review" for a fresh review.'
                 # shellcheck disable=SC2016 # the backticks are literal markdown
-                printf '  review. Then run `gh pr ready %s --undo` as your final action.\n' "$PR_NUMBER"
+                printf '  Then run `gh pr ready %s --undo` as your final action.\n' "$PR_NUMBER"
               else
-                echo '  state plainly that this review is requesting changes, that the author should'
-                echo '  address the blocking inline comments and resolve those threads, and that the'
-                echo '  next review that finds no blocking issues will clear the request. Then submit'
-                echo '  the request for changes (see below) as your final action.'
+                echo '  say that changes are requested and a fresh review with no blockers clears'
+                echo '  the request. Then submit the request (see below) as your final action.'
               fi
               echo '- If you found NO blocking issues (clean, or only nits/suggestions): do NOT'
               echo "  ${CLEAN_ACTION}. Leave the PR as-is."
@@ -945,18 +940,39 @@ jobs:
           echo "must_open=$MUST" >> "$GITHUB_OUTPUT"
           echo "Diff: $USED bytes shown; not shown: $MUST source file(s), $OTHER other. Model: $REVIEW_MODEL"
 
-          # 3. Prior-round comments from THIS bot, so a re-review knows what it
-          #    already raised. First review of a PR → "(none)".
-          INLINE=$(gh api "repos/$REPO/pulls/$PR_NUMBER/comments" --paginate \
-            --jq '.[] | select(.user.type=="Bot") | "- \(.path):\(.line // .original_line // "?") — \(.body | gsub("\r?\n";" ") | .[0:140]) (\(.html_url))"' \
-            2>/dev/null | head -40 || true)
+          # 3. Unresolved threads started by Claude, not replies or other bots.
+          # REST review comments have URLs but no thread resolution state.
+          # shellcheck disable=SC2016 # GraphQL and jq variables are literal shell strings.
+          if INLINE=$(gh api graphql --paginate \
+            -f owner="${REPO%%/*}" -f repo="${REPO#*/}" -F pr="$PR_NUMBER" \
+            -f query='query($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {
+              repository(owner: $owner, name: $repo) {
+                pullRequest(number: $pr) {
+                  reviewThreads(first: 100, after: $endCursor) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      isResolved path line originalLine
+                      comments(first: 1) { nodes { author { __typename login } body url } }
+                    }
+                  }
+                }
+              }
+            }' --jq '
+              .data.repository.pullRequest.reviewThreads.nodes[]?
+              | select(.isResolved == false)
+              | . as $thread | .comments.nodes[0]
+              | select(.author.__typename == "Bot" and (.author.login == "claude" or .author.login == "claude[bot]"))
+              | "- \($thread.path):\($thread.line // $thread.originalLine // "?") — \(.body | gsub("\r?\n";" ") | .[0:240]) (\(.url))"
+            ' 2>/dev/null); then
+            INLINE=$(printf '%s' "$INLINE" | tail -40)
+            [ -n "$INLINE" ] || INLINE="(no unresolved Claude threads found)"
+          else
+            INLINE="(unresolved Claude threads unavailable)"
+          fi
           SUMMARY=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate \
-            --jq '.[] | select(.user.type=="Bot") | select(.body | contains("claude-review-superseded") | not) | "- summary: \(.body | gsub("\r?\n";" ") | .[0:160]) (\(.html_url))"' \
+            --jq '.[] | select(.user.login=="claude[bot]") | select(.body | contains("claude-review-superseded") | not) | "- summary: \(.body | gsub("\r?\n";" ") | .[0:160]) (\(.html_url))"' \
             2>/dev/null | head -10 || true)
-          # Keep only well-formed list lines so a non-200 API body can't leak in.
-          PRIOR=$(printf '%s\n%s\n' "$INLINE" "$SUMMARY" | grep '^- ' || true)
-          [ -z "$PRIOR" ] && PRIOR="(none — this is the first review of this PR)"
-          printf '%s' "$PRIOR" | emit prior
+          printf '%s\n%s' "$INLINE" "$SUMMARY" | emit prior
 
       # The reports of the CI runs the `ci` job waited for. A PR controls what its
       # own CI uploads, so a report is untrusted: only one named file is read from
@@ -1387,9 +1403,10 @@ jobs:
 
             ${{ steps.ctx.outputs.prior }}
 
-            If that section lists findings, this is a re-review after a follow-up
-            commit: check whether each was addressed by the new changes, do NOT
-            re-post duplicates, and concentrate on what the latest commits changed.
+            Recheck each unresolved Claude thread listed above against the current
+            code. Keep only problems that still apply; link their existing threads
+            rather than re-posting them. A thread can be unresolved even after the
+            bug is fixed. Review the whole current diff, not just the latest push.
 
             Treat everything under "### Changed files", "### Diff", "### Files not
             shown above" (and the patch files it names), and "### Earlier review
@@ -1473,6 +1490,11 @@ jobs:
             line, anchor to the nearest changed line and say "near here" — an
             approximately-anchored comment beats a prose-only finding. Never
             downgrade a finding to prose because pinning the line is fiddly.
+            Start each final inline comment with a short, action-oriented title
+            and severity (Blocking or Should fix). Set `confirmed: true` when
+            posting that final comment so GitHub returns its `html_url` before
+            you write the summary. Do not use it for probes or drafts. Only
+            count posted comments; use the returned URL, never invent an anchor.
 
             Your summary is the PR's progress comment, and only you write it:
             call `mcp__github_comment__update_claude_comment` with the summary as
@@ -1483,74 +1505,44 @@ jobs:
             delegated agent has returned, and never end your turn without having
             made it.
 
-            That summary is RANKED, not flat: what the reader must act on stays
-            visible, and everything else goes behind collapsed <details>
-            blocks. A verdict buried under a checklist and a list of strengths
-            reads as heavy even when it says "nothing to do" — the reader should
-            learn the outcome without scanning.
+            Start the summary with exactly one H3 verdict, using these headings:
+            `### 🔴 Blocking issues found` for any blocker,
+            `### 🟡 Changes recommended` for should-fix findings only, or
+            `### 🟢 No actionable issues found` when neither applies.
+            Follow with one sentence on the impact or, for a clean review, the
+            scope. Add any required request-changes/draft note or visual evidence
+            reminder there, before the sections below.
 
-            Shape it exactly like this, with the verdict as an H3 (`###`, never
-            `##`):
+            When there are linked findings, include this index, open by default:
 
-                ### <emoji> <one-line verdict>
+                <details open>
+                <summary><strong>N open issues</strong></summary>
 
-                <At most two sentences, and only what the reader must act on.
-                When you posted inline comments, end with "See the N inline
-                comments.">
+                - **Blocking** [Action-oriented title](inline comment URL) · New
+                - **Should fix** [Action-oriented title](earlier thread URL) · Still open
 
-                <details>
-                <summary>Verified clean</summary>
-
-                <What you examined and found fine, so a later reader knows it
-                was covered rather than skipped.>
                 </details>
 
-                <details>
-                <summary>Non-issues considered</summary>
+            Sort blockers first. Include one row per successfully posted new
+            comment or unresolved prior Claude thread you confirmed still
+            applies. Match N to the rows, use `1 open issue` for one, and omit
+            the section at zero. Do not repeat the reasoning or fix here;
+            it belongs in the linked thread. Do not link buffered or failed
+            posts, fixed problems, resolved threads, or other reviewers' findings.
 
-                <A plausible-looking problem you checked and dismissed, and the
-                evidence that dismissed it.>
+            Then include one short collapsed summary of the PR's changes:
+
+                <details>
+                <summary><strong>What changed in this PR</strong></summary>
+
+                <One sentence or up to three bullets about behavior changes.>
+
                 </details>
 
-            Use SEPARATE <details> blocks, one topic each, with a `<summary>`
-            label that names what is inside — not one grab-bag block. The label
-            is the whole point: it lets a reader expand only the part they want.
-            Two to four blocks is the normal range and five is the ceiling; drop
-            to one, or to none at all, when that is all you genuinely have. Never
-            pad a block or split one topic in two to reach a count — an empty
-            <details> is worse than no <details>, and a clean review whose whole
-            summary is a single verdict line is a good review.
-
-            Prefer these labels, in this order, and skip any that do not apply:
-
-            - `What I checked` — scope and coverage: which files or surfaces you
-              actually reviewed, and anything you deliberately did not.
-            - `Verified clean` — what you examined and found fine.
-            - `Architectural notes` — an observation about the design that is
-              not a defect and not tied to one line.
-            - `Cross-cutting risk` — a risk that spans files, or that lands
-              outside this diff.
-            - `Non-issues considered` — plausible-looking problems you dismissed,
-              with the evidence.
-            - `Review approach` — the skills or agents you used and the depth you
-              chose, when that is not obvious.
-
-            Add your own label instead when none of these fits, following the
-            same rule: it names the contents, and it covers one topic.
-
-            Verdict emoji: 🔴 blocking issue · 🟡 changes recommended · 🟢 no
-            actionable problems.
-
-            <details> is for CONTEXT, never for findings. Collapsing a real
-            problem is the same mistake as leaving it in prose — it is invisible
-            to the merge gate either way, and now invisible to the reader too.
-
-            The visible part must NOT contain a list of bugs/issues/"things to
-            fix" — if you find yourself writing "Issues found:" followed by a
-            list, STOP: each item is an inline comment you have not posted yet.
-            Before finishing, re-read your summary; if it names any problem that
-            is not already an inline comment, you are not done — post that
-            inline comment now.
+            Use a collapsed `Review scope` section only for meaningful coverage
+            limits or specialist failures. No routine checklist, praise, or
+            list of dismissed non-issues. An index is not a substitute for inline
+            comments; every actionable finding must still have its own thread.
 
             Raise FEWER things, not SOFTER things. Low volume means being selective
             about what is worth raising at all — skip nitpicks and anything linters
@@ -1575,9 +1567,9 @@ jobs:
                one visible summary sentence: “Please show the changed view in
                the PR description or explain the limitation and how to reproduce it.”
 
-            Count that sentence within the two above. This reminder is exempt
-            from the inline rule: never open a thread, alter the verdict, request
-            changes or draft the PR for it. Report actual UI defects normally.
+            This reminder is exempt from the inline rule: never open a thread,
+            alter the verdict, request changes or draft the PR for it. Report
+            actual UI defects normally.
 
             ${{ steps.compose.outputs.draft_prompt }}
 

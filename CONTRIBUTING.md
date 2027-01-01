@@ -30,7 +30,7 @@ CI only lints. This repo's own PR review calls the released `@v1`, so a PR here 
 1. Push the change to a branch here and copy its full commit SHA.
 2. In one low-traffic caller repo, open a PR that changes only the `uses:` pin to `claude-pr-review.yml@<sha>`, and **merge it**. `claude-code-action` skips the review when the caller file differs from the default branch, so this PR passes without a real review and proves nothing.
 3. Open a new PR in that repo, branched from the updated default branch, that doesn't touch the caller file. Change at least one non-Markdown file (docs-only diffs are skipped) and don't leave it as a draft (drafts are skipped).
-4. Check that run: `gh api repos/<owner>/<caller>/actions/runs/<run-id> --jq '.referenced_workflows'` shows your SHA, the review step ran rather than being skipped, and the PR has a summary comment with a 🔴, 🟡 or 🟢 verdict. A green check alone is not proof.
+4. Check that run: `gh api repos/<owner>/<caller>/actions/runs/<run-id> --jq '.referenced_workflows'` shows your SHA, the review step ran rather than being skipped, and the PR has a summary comment with a 🔴, 🟡 or 🟢 verdict. When it reports findings, expand/collapse **Open issues**, open a link to check that it goes to the inline thread, and verify the linked count. On a clean review the index should be absent. A green check alone is not proof.
 5. Release, then restore the caller's previous ref or move it to the new release.
 
 ## Testing an ai-release change before releasing it
