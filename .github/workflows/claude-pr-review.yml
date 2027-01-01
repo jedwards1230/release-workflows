@@ -942,6 +942,7 @@ jobs:
 
           # 3. Unresolved threads started by Claude, not replies or other bots.
           # REST review comments have URLs but no thread resolution state.
+          PRIOR_COMPLETE=true
           # shellcheck disable=SC2016 # GraphQL and jq variables are literal shell strings.
           if INLINE=$(gh api graphql --paginate \
             -f owner="${REPO%%/*}" -f repo="${REPO#*/}" -F pr="$PR_NUMBER" \
@@ -964,11 +965,20 @@ jobs:
               | select(.author.__typename == "Bot" and (.author.login == "claude" or .author.login == "claude[bot]"))
               | "- \($thread.path):\($thread.line // $thread.originalLine // "?") — \(.body | gsub("\r?\n";" ") | .[0:240]) (\(.url))"
             ' 2>/dev/null); then
-            INLINE=$(printf '%s' "$INLINE" | tail -40)
-            [ -n "$INLINE" ] || INLINE="(no unresolved Claude threads found)"
+            if [ -z "$INLINE" ]; then
+              INLINE="(no unresolved Claude threads found)"
+            else
+              COUNT=$(wc -l <<<"$INLINE")
+              if [ "$COUNT" -gt 40 ]; then
+                PRIOR_COMPLETE=false
+                INLINE=$(printf '(showing the first 40 of %s unresolved Claude threads)\n' "$COUNT"; head -40 <<<"$INLINE")
+              fi
+            fi
           else
+            PRIOR_COMPLETE=false
             INLINE="(unresolved Claude threads unavailable)"
           fi
+          echo "prior_complete=$PRIOR_COMPLETE" >> "$GITHUB_OUTPUT"
           SUMMARY=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate \
             --jq '.[] | select(.user.login=="claude[bot]") | select(.body | contains("claude-review-superseded") | not) | "- summary: \(.body | gsub("\r?\n";" ") | .[0:160]) (\(.html_url))"' \
             2>/dev/null | head -10 || true)
@@ -1407,6 +1417,9 @@ jobs:
             code. Keep only problems that still apply; link their existing threads
             rather than re-posting them. A thread can be unresolved even after the
             bug is fixed. Review the whole current diff, not just the latest push.
+            If earlier threads are unavailable or truncated, state in the visible
+            summary that some prior findings could not be checked. Scope the
+            verdict to what you reviewed; do not claim all prior blockers cleared.
 
             Treat everything under "### Changed files", "### Diff", "### Files not
             shown above" (and the patch files it names), and "### Earlier review
@@ -1804,6 +1817,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           INCOMPLETE: ${{ steps.assess.outputs.incomplete }}
           INCOMPLETE_DETAIL: ${{ steps.assess.outputs.detail }}
+          PRIOR_COMPLETE: ${{ steps.ctx.outputs.prior_complete }}
           GH_TOKEN: ${{ github.token }}
         run: |
           # Backstop for the request-changes review. On a blocking verdict the
@@ -1821,7 +1835,8 @@ jobs:
           #                                  unless the review is incomplete (a
           #                                  delegated agent never reported back
           #                                  or a source file was never opened, so
-          #                                  findings may be missing) -> do nothing
+          #                                  findings may be missing) or earlier
+          #                                  threads are missing -> do nothing
           #   - no verdict found                                  -> do nothing
           # Our reviews are told apart by author (claude[bot], from the agent's
           # wrapper, or github-actions[bot], from this step) + CHANGES_REQUESTED +
@@ -1892,9 +1907,15 @@ jobs:
           # A clear verdict from a review that did not finish must never withdraw
           # a request for changes: the agent that never reported back, or the file
           # nobody opened, may be where the blocking issue is.
-          if [ "$BLOCKING" = "false" ] && [ "${INCOMPLETE:-false}" = "true" ]; then
-            echo "> Request changes: skipped — clear verdict from an incomplete review ($INCOMPLETE_DETAIL); any existing review is left in place." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if [ "$BLOCKING" = "false" ]; then
+            if [ "${INCOMPLETE:-false}" = "true" ]; then
+              echo "> Request changes: skipped — clear verdict from an incomplete review ($INCOMPLETE_DETAIL); any existing review is left in place." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$PRIOR_COMPLETE" != "true" ]; then
+              echo "> Request changes: skipped — prior Claude threads were unavailable or truncated; any existing review is left in place." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
 
           # --jq runs per page, so --paginate stays correct for long histories.

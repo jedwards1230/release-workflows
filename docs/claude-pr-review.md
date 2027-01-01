@@ -55,7 +55,9 @@ default: severity, linked title and **New** or **Still open**, with blockers
 first. Claude uses the URLs returned when GitHub posts new inline comments.
 Prior Claude threads are included only when unresolved and still applicable on
 the current code. A fix that hasn't had its thread resolved yet does not count.
-Clean reviews omit the index.
+If the thread lookup fails or the list exceeds 40, the overview notes the
+coverage limit and the workflow leaves any existing request for changes in
+place. Clean reviews omit the index.
 
 **What changed in this PR** is collapsed, with a short summary of the changes.
 **Review scope** is optional and only covers meaningful review limits. The H3
