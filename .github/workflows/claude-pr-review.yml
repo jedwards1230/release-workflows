@@ -1124,6 +1124,9 @@ jobs:
       # debug is on. Otherwise a debug re-run echoes `tailscale status --json`
       # (node names, the tailnet name) into a log that is public for a public
       # caller. Failures still print their stderr and a warning.
+      # `use-cache: false`: a cache saved on a PR can be restored only by that
+      # PR, so every PR would add its own copy of the same Tailscale binaries
+      # (35-40 MB each) to the caller's 10 GB Actions cache.
       - name: Join tailnet (LiteLLM gateway / Lens)
         id: tailnet
         if: ${{ steps.llm.outputs.join == 'true' }}
@@ -1137,6 +1140,7 @@ jobs:
           timeout: 1m
           retry: 2
           log-mode: quiet
+          use-cache: false
 
       # Probe each endpoint with a short timeout and only route to what
       # answers. The gateway probes send the LiteLLM key, so a LiteLLM auth
