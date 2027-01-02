@@ -5,10 +5,14 @@
 # privilege escalation), so a job can't apt-get what is missing: system packages
 # must be baked in here. Go, Node and OpenTofu are left out on purpose; setup-*
 # actions install the version each project wants.
+#
+# Two targets, published under separate tags:
+#   arc-runner           the default (last) stage
+#   arc-runner-browser   adds what Playwright Chromium and Electron tests need
 
 # Keep the literal `tag@digest` form: Dependabot updates both parts together, and
 # the published tag and the smoke test read the runner version from this line.
-FROM ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
+FROM ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f AS base
 
 # The base sets these to actions/runner; `source` is also what links the GHCR
 # package to this repo.
@@ -103,3 +107,67 @@ ENV PATH="/home/runner/.local/bin:${PATH}"
 # Same user as the base image (uid 1001).
 # hadolint ignore=DL3066
 USER runner
+
+FROM base AS arc-runner-browser
+
+LABEL org.opencontainers.image.title="arc-runner-browser" \
+      org.opencontainers.image.description="arc-runner plus the system libraries for Playwright Chromium and Electron tests"
+
+USER root
+
+# The browsers themselves are left out: a job downloads the version its
+# Playwright or Electron release wants. The first two groups are the packages
+# Playwright's `install-deps chromium` asks for on Ubuntu 24.04, so compare them
+# when the base image moves to another Ubuntu release. Electron also links GTK 3.
+# g++ and libboost-dev are for tests that compile C++.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libasound2t64 \
+        libatk-bridge2.0-0t64 \
+        libatk1.0-0t64 \
+        libatspi2.0-0t64 \
+        libcairo2 \
+        libcups2t64 \
+        libdbus-1-3 \
+        libdrm2 \
+        libgbm1 \
+        libglib2.0-0t64 \
+        libnspr4 \
+        libnss3 \
+        libpango-1.0-0 \
+        libx11-6 \
+        libxcb1 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxext6 \
+        libxfixes3 \
+        libxkbcommon0 \
+        libxrandr2 \
+        \
+        fonts-freefont-ttf \
+        fonts-ipafont-gothic \
+        fonts-liberation \
+        fonts-noto-color-emoji \
+        fonts-tlwg-loma-otf \
+        fonts-unifont \
+        fonts-wqy-zenhei \
+        libfontconfig1 \
+        libfreetype6 \
+        xfonts-cyrillic \
+        xfonts-scalable \
+        xvfb \
+        \
+        libgtk-3-0t64 \
+        xauth \
+        xdotool \
+        \
+        g++ \
+        libboost-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# hadolint ignore=DL3066
+USER runner
+
+# Last, so that a build without --target gives the plain image.
+FROM base AS arc-runner

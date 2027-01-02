@@ -12,7 +12,7 @@ docs/
 └── claude-pr-review.md      # How the PR review and its canceller behave
 
 images/arc-runner/
-├── Dockerfile               # Job image for self-hosted ARC runners
+├── Dockerfile               # Job images for self-hosted ARC runners: plain and browser
 └── smoke-test.sh            # Runs a built image under the pods' restrictions
 
 .github/workflows/
@@ -92,8 +92,13 @@ runners: `ghcr.io/actions/actions-runner` plus common CI tools.
 merge to `main` that touches the image or the workflow. That is separate from
 `release.yml`: no git tag, no GitHub Release, and `v1` doesn't move.
 
-- **Tag:** only `<runner version>-r<run_number>` (`2.338.0-r12`). Tags never
-  move; to rebuild, dispatch the workflow from `main` for a new `-rN`.
+- **Two targets in one Dockerfile:** `arc-runner` and `arc-runner-browser` (adds what
+  Playwright Chromium and Electron tests need). Keep `arc-runner` the last stage, so a
+  build without `--target` gives it, and put browser-only packages in the other one.
+- **Tags:** `<runner version>-r<run_number>` (`2.338.0-r12`) and
+  `<runner version>-browser-r<run_number>`. Each run publishes both, or neither when a
+  build or smoke test fails. Tags never move; to rebuild, dispatch the workflow from
+  `main` for a new `-rN`.
 - **Runner version** comes from the Dockerfile's `FROM` line. Keep the literal
   `tag@sha256:digest` form: Dependabot bumps it, and the tag and smoke test parse it.
 - **Other tool versions** are `ARG *_VERSION` with a checksum per architecture.
@@ -106,6 +111,9 @@ merge to `main` that touches the image or the workflow. That is separate from
 ```bash
 docker build -t arc-runner:test images/arc-runner
 images/arc-runner/smoke-test.sh arc-runner:test
+
+docker build --target arc-runner-browser -t arc-runner-browser:test images/arc-runner
+images/arc-runner/smoke-test.sh arc-runner-browser:test arc-runner-browser
 ```
 
 ---
