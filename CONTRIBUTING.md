@@ -9,7 +9,7 @@ Reusable GitHub Actions workflows for automated release management with semantic
 
 ## Build, test & lint
 
-This repo contains GitHub Actions workflow files and one container image (`images/arc-runner`). Run these locally before opening a PR:
+This repo contains GitHub Actions workflow files and one container image in two variants (`images/arc-runner`). Run these locally before opening a PR:
 
 ```bash
 # Validate YAML syntax, whitespace, and line endings
@@ -18,6 +18,8 @@ pre-commit run --all-files
 # Only if you changed images/arc-runner: build and smoke-test it (needs Docker)
 docker build -t arc-runner:test images/arc-runner
 images/arc-runner/smoke-test.sh arc-runner:test
+# The browser variant: add --target arc-runner-browser to the build, and
+# arc-runner-browser as the smoke test's second argument
 
 # Lint workflow files for Actions-specific correctness
 actionlint

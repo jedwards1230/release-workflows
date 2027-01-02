@@ -249,10 +249,16 @@ jobs:
 Go, Node and OpenTofu are left to the `setup-*` actions.
 
 ```
-ghcr.io/jedwards1230/arc-runner:<runner version>-r<build number>   # e.g. 2.338.0-r12
+ghcr.io/jedwards1230/arc-runner:<runner version>-r<build number>           # e.g. 2.338.0-r12
+ghcr.io/jedwards1230/arc-runner:<runner version>-browser-r<build number>   # e.g. 2.338.0-browser-r12
 ```
 
-Images are built for `linux/amd64` and `linux/arm64`. Tags never move, and there is no `latest`. [`arc-runner-image.yml`](.github/workflows/arc-runner-image.yml) publishes a new one on each merge to `main` that changes the image, independently of this repo's own releases.
+The `-browser` image is the same one plus what Playwright Chromium and Electron tests need: the shared libraries and fonts, GTK 3, `xvfb`, `xauth`, `xdotool`, `g++` and the Boost headers. It is about 800 MB bigger unpacked, so use it only for the runners that need it. Two things to know:
+
+- **The job downloads its own browser.** Run `playwright install chromium`, without `--with-deps`: that option calls `sudo apt-get`, which can't work in these pods.
+- **Chromium's sandbox doesn't work in these pods.** The default seccomp profile blocks user namespaces and `no_new_privs` disables the setuid helper. Playwright turns the sandbox off by default, so leave `chromiumSandbox` unset. Electron needs `--no-sandbox`, or it aborts at startup. Without it, only the pod isolates the pages a test opens.
+
+Images are built for `linux/amd64` and `linux/arm64`. Tags never move, and there is no `latest`. [`arc-runner-image.yml`](.github/workflows/arc-runner-image.yml) publishes new ones on each merge to `main` that changes the image or the workflow, independently of this repo's own releases.
 
 ## Version Pinning
 
