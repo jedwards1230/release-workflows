@@ -29,6 +29,7 @@
 #       uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review-cancel.yml@v1
 #       # with:
 #       #   review_workflow: PR Review   # default; override if your caller is named differently
+#       #   runner: my-arc-runners       # default: GitHub-hosted
 name: PR Review Cancel
 
 on:
@@ -42,12 +43,20 @@ on:
         required: false
         type: string
         default: "PR Review"
+      runner:
+        description: >-
+          Runner label for the job, e.g. the name of a self-hosted ARC runner
+          scale set. It needs `gh` and `jq`. Empty by default: the GitHub-hosted
+          `ubuntu-latest`.
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   cancel:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     permissions:
       actions: write
     steps:
@@ -63,6 +72,9 @@ jobs:
           SELF: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          for tool in gh jq; do
+            command -v "$tool" >/dev/null || { echo "::error title=Runner lacks required tools::This runner has no $tool."; exit 1; }
+          done
           echo "Cancelling in-progress '$WF' runs on branch '$HEAD_REF' (excluding self run $SELF)…"
           ids="$(gh run list -R "$REPO" --branch "$HEAD_REF" --limit 50 \
             --json databaseId,workflowName,status \

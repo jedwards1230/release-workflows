@@ -128,7 +128,8 @@ The caller grants `contents: read`, `actions: read`, `pull-requests: write` and 
 | `review_drafts` | boolean | `false` | Review draft PRs too |
 | `skip_docs_only` | boolean | `true` | Skip the review when every changed file is Markdown |
 | `ci_context` | string | `""` | Workflow file names (e.g. `render-check.yml`) to wait for before reviewing. If one fails, the review is skipped; otherwise its report goes into the prompt. See [CI results in the review](#ci-results-in-the-review) |
-| `system_packages` | string | `""` | Whitespace- or newline-separated apt packages to install before the agent starts, for repos whose build or tests need system libraries (e.g. `libdbus-1-dev`). Names only: each must match `^[a-z0-9][a-z0-9._+-]*$`, or the job fails |
+| `system_packages` | string | `""` | Whitespace- or newline-separated apt packages to install before the agent starts, for repos whose build or tests need system libraries (e.g. `libdbus-1-dev`). Names only: each must match `^[a-z0-9][a-z0-9._+-]*$`, or the job fails. Needs `sudo` on the runner |
+| `runner` | string | `""` | Runner label for every job, e.g. a self-hosted ARC scale set. Empty uses GitHub-hosted runners. See [Self-hosted runners](#self-hosted-runners) |
 
 #### Secrets
 
@@ -170,6 +171,38 @@ jobs:
       LITELLM_CI_BASE_URL: ${{ secrets.LITELLM_CI_BASE_URL }}
       LENS_CI_OTLP_ENDPOINT: ${{ secrets.LENS_CI_OTLP_ENDPOINT }}
 ```
+
+#### Self-hosted runners
+
+Set `runner` on both workflows to run the whole review on your own runners:
+
+```yaml
+jobs:
+  review:
+    if: github.event.action != 'closed'
+    uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review.yml@v1
+    with:
+      runner: my-arc-runners
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  cancel-review:
+    if: github.event.action == 'closed'
+    permissions:
+      actions: write
+    uses: jedwards1230/release-workflows/.github/workflows/claude-pr-review-cancel.yml@v1
+    with:
+      runner: my-arc-runners
+```
+
+The runner needs `awk`, `curl`, `gh`, `git`, `jq`, `unzip` and outbound HTTPS. The [ARC runner image](#arc-runner-image) has all of them. It doesn't need `sudo` or Docker, with these limits:
+
+| Without | Effect |
+|---|---|
+| `sudo` | `system_packages` fails the review at the start: put the packages in the runner's image. With the `TS_*` secrets passed, the tailnet join is skipped with a warning, and the review goes direct to Anthropic without telemetry |
+| Docker | An `mcp__github__*` entry in `extra_allowed_tools` fails the review at the start |
+
+With `ci_context`, the waiting job holds one runner while the named workflows run, so allow at least two at once. Use self-hosted runners only for private repos: a fork's PR can run code on them. [Self-hosted runners](docs/claude-pr-review.md#self-hosted-runners) has the details.
 
 #### CI results in the review
 
@@ -213,6 +246,7 @@ Cancels an in-flight review when its PR is merged or closed, which GitHub doesn'
 | Input | Type | Default | Description |
 |-------|------|---------|-------------|
 | `review_workflow` | string | `PR Review` | Display name (`name:`) of the caller workflow whose runs to cancel. Set it if yours is named differently, or nothing is cancelled |
+| `runner` | string | `""` | Runner label for the job. Empty uses `ubuntu-latest`. It needs `gh` and `jq` |
 
 It takes no secrets. The calling job grants `actions: write`. Keep the review caller's `permissions` block, add `closed` to its triggers, and add a guarded job:
 

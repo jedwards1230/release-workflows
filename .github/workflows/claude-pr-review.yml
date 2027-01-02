@@ -81,6 +81,10 @@
 # network clients) applies on top in every mode. Blocked calls are denied, not
 # prompted — the run keeps going. See the input description for the tradeoff.
 #
+# `runner` (default: GitHub-hosted) moves every job here to another runner, such
+# as a self-hosted ARC scale set. What such a runner needs, and what doesn't work
+# without sudo or Docker, is in docs/claude-pr-review.md ("Self-hosted runners").
+#
 # `system_packages` exists because the runner image carries no repo-specific
 # system libraries. A repo whose test command links against one sees the agent
 # report a build failure that is an environment gap, not a finding about the
@@ -266,6 +270,20 @@ on:
         required: false
         type: string
         default: ""
+      runner:
+        description: >-
+          Runner label for every job in this workflow, e.g. the name of a
+          self-hosted ARC runner scale set. Empty by default: the GitHub-hosted
+          `ubuntu-latest` for the review and `ubuntu-slim` for the `ci_context`
+          wait. A runner set here is checked first, and the review fails with
+          an explanation when the runner lacks a tool the review needs, when
+          `system_packages` is set but the runner has no working sudo, or when
+          `extra_allowed_tools` names a `mcp__github__*` tool but the runner
+          has no Docker. Without sudo the tailnet join is skipped, so the
+          review goes direct to Anthropic with no telemetry.
+        required: false
+        type: string
+        default: ""
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         description: >-
@@ -352,7 +370,7 @@ jobs:
   ci:
     name: Wait for CI
     if: ${{ inputs.ci_context != '' && (inputs.review_drafts || !github.event.pull_request.draft) && github.actor != 'dependabot[bot]' && !startsWith(github.event.pull_request.head.ref, 'dependabot/') }}
-    runs-on: ubuntu-slim
+    runs-on: ${{ inputs.runner || 'ubuntu-slim' }}
     timeout-minutes: 14
     permissions:
       actions: read
@@ -374,6 +392,12 @@ jobs:
           MAX_WAIT=720  # for all runs to finish
           NO_RUN_WAIT=90  # per workflow: for a run to appear, or to replace a cancelled one
           POLL=10
+
+          # A failed API call below reads as "no run", so a caller's own runner
+          # without these would only waste the wait.
+          for tool in gh jq; do
+            command -v "$tool" >/dev/null || { echo "::error title=Runner lacks required tools::This runner has no $tool."; exit 1; }
+          done
 
           read -ra FILES <<< "$(tr '\n' ' ' <<< "$WORKFLOWS")"
           for wf in "${FILES[@]}"; do
@@ -453,8 +477,41 @@ jobs:
     # `!cancelled()` lets the review run when the `ci` job was skipped or broke;
     # only its explicit `stop` holds the review back.
     if: ${{ !cancelled() && needs.ci.outputs.stop != 'true' && (inputs.review_drafts || !github.event.pull_request.draft) && github.actor != 'dependabot[bot]' && !startsWith(github.event.pull_request.head.ref, 'dependabot/') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
+      # GitHub-hosted runners have all of this, so only a caller's own runner is
+      # checked. Without it a missing tool shows up late or not at all: several
+      # steps below are best-effort and hide a failed command.
+      - name: Check the self-hosted runner
+        if: ${{ inputs.runner != '' }}
+        env:
+          RUNNER_LABEL: ${{ inputs.runner }}
+          SYSTEM_PACKAGES: ${{ inputs.system_packages }}
+          EXTRA_TOOLS: ${{ inputs.extra_allowed_tools }}
+        run: |
+          set -uo pipefail
+          FAILED=false
+          fail() { echo "::error title=$1::$2"; FAILED=true; }
+
+          MISSING=""
+          for tool in awk curl gh git jq unzip; do
+            command -v "$tool" >/dev/null || MISSING="$MISSING $tool"
+          done
+          if [ -n "$MISSING" ]; then
+            fail "Runner lacks required tools" "The runner '$RUNNER_LABEL' has no:$MISSING. Add them to its image."
+          fi
+          if [ -n "${SYSTEM_PACKAGES//[[:space:]]/}" ] && ! sudo -n true 2>/dev/null; then
+            fail "system_packages needs sudo" "The runner '$RUNNER_LABEL' has no passwordless sudo, so apt can't install packages. Add them to its image and drop the system_packages input, or leave runner unset."
+          fi
+          # claude-code-action runs the GitHub MCP server behind these tools in Docker.
+          if [[ "$EXTRA_TOOLS" =~ (^|[,[:space:]])mcp__github(__|[,[:space:]]|$) ]] && ! docker info >/dev/null 2>&1; then
+            fail "mcp__github__* tools need Docker" "The runner '$RUNNER_LABEL' has no working Docker, so the mcp__github__* entries in extra_allowed_tools can't run. Remove them, or leave runner unset."
+          fi
+          if [ "$FAILED" = true ]; then
+            echo "### PR Review: not run, the runner can't do what this caller asks (see the errors)" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       # Both secrets are optional on the workflow_call contract (so callers can
       # migrate to OAuth without passing a dummy API key), which forfeits
       # GitHub's startup-time required-secret validation — recreate it here so
@@ -1106,8 +1163,15 @@ jobs:
           HAS_TS: ${{ secrets.TS_OAUTH_CLIENT_ID != '' && secrets.TS_AUDIENCE != '' }}
           HAS_GATEWAY: ${{ secrets.LITELLM_CI_BASE_URL != '' && secrets.LITELLM_CI_KEY != '' }}
           HAS_LENS: ${{ secrets.LENS_CI_OTLP_ENDPOINT != '' && secrets.LENS_TRACING_KEY != '' }}
+          RUNNER_LABEL: ${{ inputs.runner }}
         run: |
           if [ "$HAS_TS" = "true" ] && { [ "$HAS_GATEWAY" = "true" ] || [ "$HAS_LENS" = "true" ]; }; then
+            # The join installs and starts tailscaled with sudo.
+            if [ -n "$RUNNER_LABEL" ] && ! sudo -n true 2>/dev/null; then
+              echo "join=false" >> "$GITHUB_OUTPUT"
+              echo "::warning title=LiteLLM/Lens skipped::The runner '$RUNNER_LABEL' has no passwordless sudo, so it can't join the tailnet — reviewing direct to Anthropic, no telemetry. Stop passing the TS_* secrets to silence this."
+              exit 0
+            fi
             echo "join=true" >> "$GITHUB_OUTPUT"
           else
             echo "join=false" >> "$GITHUB_OUTPUT"
