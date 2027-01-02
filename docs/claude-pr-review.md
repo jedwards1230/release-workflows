@@ -197,6 +197,31 @@ check, and the review behaves as before.
 - **Runs are matched** by workflow file, head commit, head repository and, when
   GitHub lists them, PR number (two PRs can share a branch). The newest run wins.
 
+### Self-hosted runners
+
+The `runner` input replaces `runs-on` in both jobs, and its default keeps the GitHub-hosted
+labels. It was written for ephemeral ARC pods that run unprivileged: no working `sudo`, no
+Docker, outbound HTTPS only.
+
+- **`Check the self-hosted runner` runs first, only when `runner` is set.** It fails on a
+  missing tool, on `system_packages` without `sudo`, and on `mcp__github__*` tools without
+  Docker (`claude-code-action` starts that MCP server with `docker run`). Later steps can't
+  be relied on to report these, because several are best-effort. A new step that needs
+  another tool, `sudo` or Docker needs a check here too.
+- **No `sudo` skips the tailnet join instead of failing.** `tailscale/github-action` needs
+  root, and the gateway and telemetry are best-effort everywhere else. So
+  `Detect LiteLLM gateway / Lens telemetry config` warns and turns the join off. The review
+  then uses `CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` without one. A caller that
+  passes no `TS_*` secrets takes the same path without the warning. `sudo` appears only in
+  the package install, the join, and the probe step that leaves the tailnet, and the last
+  two run only after a join was attempted.
+- **`claude-code-action` downloads what it needs as the runner user**: Bun, its npm
+  packages, Claude Code and the plugin repos, from public HTTPS hosts. Its only `sudo` use
+  is behind `allowed_non_write_users`, which this workflow doesn't set.
+- **The `ci` job occupies a runner while it waits.** If the named CI workflow needs the same
+  pool and no other runner is free, it can't start, and the wait gives up after at most
+  12 minutes.
+
 ### Skipped PRs
 
 **Skipped by default.** The `review` job's `if:` skips **draft** PRs (opt out
